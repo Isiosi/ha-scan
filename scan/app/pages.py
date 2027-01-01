@@ -1,11 +1,21 @@
 """Bildverarbeitung, Texterkennung und PDF."""
+import json
 import os
 import re
 import subprocess
+import sys
 from datetime import date
-from io import BytesIO
 
 from PIL import Image, ImageFilter
+
+TIDY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tidy.py")
+# Häufige kleine Wörter, um die Sprache eines Briefs zu erkennen.
+COMMON = {
+    "deu": set("der die und das ist nicht mit für von den zu im ein eine sie wir ihre auf bei".split()),
+    "fra": set("le la les des et est pour vous dans une nous votre du au sur que".split()),
+    "eng": set("the and of to for you your is with this our are we on be".split()),
+    "ita": set("il di che per con della una non sono del la le vostra alla dei".split()),
+}
 
 MONTHS = {m: i + 1 for i, names in enumerate([
     ("januar", "jan", "january", "janvier"), ("februar", "feb", "february", "février"),
@@ -15,15 +25,6 @@ MONTHS = {m: i + 1 for i, names in enumerate([
     ("oktober", "okt", "october", "oct", "octobre"),
     ("november", "nov", "novembre"), ("dezember", "dez", "december", "dec", "décembre"),
 ]) for m in names}
-
-
-def import_page(jpeg, path, quality, dpi):
-    im = Image.open(BytesIO(jpeg))
-    im.load()
-    if im.mode not in ("RGB", "L"):
-        im = im.convert("RGB")
-    im.save(path, "JPEG", quality=quality, optimize=True, dpi=(dpi, dpi))
-    return im.size
 
 
 def ink(path):
@@ -45,14 +46,27 @@ def ink(path):
     return sum(hist[:max(0, paper - 70)]) / total
 
 
-def rotate(path, degrees, quality):
+def quick_turn(path, degrees):
+    """Dreht die Vorschau sofort. Die saubere Fassung entsteht danach aus dem Original."""
     im = Image.open(path)
     dpi = im.info.get("dpi", (300, 300))
-    turned = im.rotate(-degrees, expand=True)
-    tmp = path + ".tmp"
-    turned.save(tmp, "JPEG", quality=max(quality, 90), dpi=dpi)
-    os.replace(tmp, path)
-    return turned.size
+    im = im.transpose({90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180,
+                       270: Image.Transpose.ROTATE_90}[degrees])
+    im.save(path + ".tmp", "JPEG", quality=88, dpi=dpi)
+    os.replace(path + ".tmp", path)
+    return im.size
+
+
+def tidy(raw, out, geo, dpi, quality, straighten, clean, calm=True):
+    """Richtet eine Seite in einem eigenen, zurückhaltenden Prozess her (siehe tidy.py)."""
+    job = json.dumps({"raw": raw, "out": out, "geo": geo, "dpi": dpi, "quality": quality,
+                      "straighten": straighten, "clean": clean})
+    env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
+    r = subprocess.run([*(["nice", "-n", "19"] if calm else []), sys.executable, TIDY], input=job, env=env,
+                       timeout=180, capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip()[-400:])
+    return json.loads(r.stdout)
 
 
 def _tesseract(args, timeout):
@@ -73,6 +87,16 @@ def orientation(path):
 
 def recognize(path, base, languages, dpi):
     """Schreibt base.pdf mit unsichtbarem Text. Gibt Text und Zahl sicherer Wörter zurück."""
+    if languages == "auto":
+        # Gemischte Sprachen verwechseln Umlaute («fiir»). Darum erst Deutsch und
+        # nur bei einem klar anderssprachigen Brief nochmals in dessen Sprache.
+        text, sure = recognize(path, base, "deu", dpi)
+        words = re.findall(r"[a-zäöüàéè]+", text.lower())
+        hits = {k: sum(w in v for w in words) for k, v in COMMON.items()}
+        best = max(hits, key=hits.get)
+        if best != "deu" and hits[best] >= 6 and hits[best] > 2 * hits["deu"]:
+            return recognize(path, base, best, dpi)
+        return text, sure
     r = _tesseract([path, base, "-l", languages, "--dpi", str(dpi), "pdf", "txt", "tsv"], 300)
     if r.returncode or not os.path.exists(base + ".pdf"):
         raise RuntimeError(r.stderr.strip()[-300:] or "Texterkennung fehlgeschlagen")

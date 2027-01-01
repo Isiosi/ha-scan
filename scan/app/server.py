@@ -4,10 +4,12 @@ import logging
 import os
 import shutil
 import threading
+import time
 import uuid
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
+import geometry
 import pages as pg
 from escl import Scanner, ScannerError
 from nas import NameTaken, Nas, NasError, clean_name, split_folder
@@ -30,7 +32,9 @@ with open(os.path.join(DATA, "options.json"), encoding="utf-8") as f:
     OPT = json.load(f)
 DPI = int(OPT.get("dpi") or 300)
 QUALITY = int(OPT.get("jpeg_quality") or 75)
-LANGS = OPT.get("ocr_languages") or "deu+eng"
+LANGS = OPT.get("ocr_languages") or "auto"
+STRAIGHTEN = bool(OPT.get("straighten", True))
+CLEAN = bool(OPT.get("whiten", True))
 
 scanner = Scanner(OPT.get("scanner_url") or "")
 nas = Nas(OPT.get("nas_host"), OPT.get("nas_share"), OPT.get("nas_path"),
@@ -59,8 +63,9 @@ class Store:
 
     def __init__(self):
         self.cv = threading.Condition(threading.RLock())
-        self.scan = {"running": False, "count": 0, "error": None}
+        self.scan = {"running": False, "cancelling": False, "count": 0, "error": None, "notice": None}
         self.cancel = False
+        self.job = None
         self.s = self._empty()
         try:
             with open(STATE, encoding="utf-8") as f:
@@ -70,6 +75,8 @@ class Store:
         for p in self.s["pages"].values():
             if p["ocr"] == "run":
                 p["ocr"] = "wait"
+            p.setdefault("geo", {"turn": 0, "angle": 0.0, "crop": geometry.WHOLE})
+            p.setdefault("clean", False)
         for d in self.s["docs"]:
             d["filing"] = False
         try:
@@ -90,6 +97,11 @@ class Store:
     # Dateien
     def image(self, pid):
         return os.path.join(SESSION, f"{pid}.jpg")
+
+    def raw(self, pid):
+        """Das unveränderte Bild des Scanners. Jede Korrektur geht davon aus."""
+        path = os.path.join(SESSION, f"{pid}-raw.jpg")
+        return path if os.path.exists(path) else self.image(pid)
 
     def ocr_base(self, pid, v):
         return os.path.join(SESSION, f"{pid}-{v}")
@@ -129,7 +141,8 @@ class Store:
             pages = {}
             for pid, p in self.s["pages"].items():
                 blank = p["ink"] < BLANK_INK and p["words"] < 5
-                pages[pid] = {"v": p["v"], "w": p["w"], "h": p["h"], "ocr": p["ocr"], "blank": blank}
+                pages[pid] = {"v": p["v"], "w": p["w"], "h": p["h"], "ocr": p["ocr"], "blank": blank,
+                              "geo": p["geo"], "clean": p["clean"], "tidy": bool(p.get("tidy"))}
             docs = []
             for d in self.s["docs"]:
                 dates = []
@@ -153,14 +166,21 @@ store = Store()
 def run_scan(source, duplex, color):
     did = None
     try:
-        job = scanner.start(source, duplex, color, DPI)
+        job = store.job = scanner.start(source, duplex, color, DPI)
+        if store.cancel:
+            scanner.cancel(job)
         for jpeg in scanner.pages(job, lambda: store.cancel):
             pid = new_id()
-            w, h = pg.import_page(jpeg, store.image(pid), QUALITY, DPI)
+            for path in (os.path.join(SESSION, f"{pid}-raw.jpg"), store.image(pid)):
+                with open(path, "wb") as f:
+                    f.write(jpeg)
+            with pg.Image.open(store.image(pid)) as im:
+                w, h = im.size
             share = pg.ink(store.image(pid))
+            log.info("Seite: %d x %d, %d KB", w, h, len(jpeg) // 1024)
             with store.cv:
                 store.s["pages"][pid] = {"v": 0, "w": w, "h": h, "ink": share, "ocr": "wait",
-                                         "words": 0, "dates": [], "manual": False}
+                                         "words": 0, "dates": [], "geo": None, "clean": CLEAN}
                 # Der Brief kann während des Scans geteilt oder verschoben worden sein.
                 target = next((d for d in store.s["docs"] if d["id"] == did and not d["filing"]), None)
                 if target is None:
@@ -170,60 +190,85 @@ def run_scan(source, duplex, color):
                 target["pages"].append(pid)
                 store.scan["count"] += 1
                 store.save()
+        if store.cancel:
+            # Der Scanner zieht das angefangene Blatt noch durch. Solange er
+            # läuft, soll das auch zu sehen sein.
+            scanner.wait_idle()
+            store.scan["notice"] = "Scan abgebrochen."
     except ScannerError as e:
-        store.scan["error"] = str(e)
+        if store.cancel:
+            store.scan["notice"] = "Scan abgebrochen."
+        else:
+            store.scan["error"] = str(e)
     except Exception:
         log.exception("Scan fehlgeschlagen")
         store.scan["error"] = "Beim Scannen ist etwas schiefgegangen. Details stehen im Protokoll der App."
     finally:
         with store.cv:
-            store.scan["running"] = False
+            store.job = None
+            store.scan.update(running=False, cancelling=False)
             store.cv.notify_all()
 
 
-# Texterkennung -------------------------------------------------------------
+# Seiten herrichten und Text erkennen ----------------------------------------
 
-def ocr_worker():
+def page_worker():
     while True:
         with store.cv:
             pid = None
             while pid is None:
                 order = [p for d in sorted(store.s["docs"], key=lambda d: not d["filing"]) for p in d["pages"]]
-                pid = next((p for p in order if store.s["pages"][p]["ocr"] == "wait"), None)
+                waiting = [p for p in order if store.s["pages"][p]["ocr"] == "wait"]
+                # Erst alle Seiten herrichten, das sieht man. Dann den Text erkennen.
+                pid = next((p for p in waiting if not store.s["pages"][p].get("tidy")), None) or next(iter(waiting), None)
                 if pid is None:
                     store.cv.wait()
             p = store.s["pages"][pid]
-            p["ocr"], v, manual = "run", p["v"], p["manual"]
-        path, text, words, status = store.image(pid), "", 0, "done"
+            p["ocr"], v = "run", p["v"]
+            job = None if p.get("tidy") else (p["geo"], p["clean"])
+
+        def current():
+            return store.s["pages"].get(pid) is p and p["v"] == v
+
+        text, words, status, began = "", 0, "done", time.monotonic()
         try:
-            if not manual:
-                turn = pg.orientation(path)
-                if turn:
-                    with store.cv:
-                        if pid in store.s["pages"] and p["v"] == v:
-                            p["w"], p["h"] = pg.rotate(path, turn, QUALITY)
-                            p["v"] = v = v + 1
-                            store.save()
-            base = store.ocr_base(pid, v)
-            try:
-                text, words = pg.recognize(path, base, LANGS, DPI)
-            except Exception as e:
-                log.warning("Texterkennung fehlgeschlagen: %s", e)
-                pg.image_only_pdf(path, base, DPI)
-                status = "failed"
+            if job:
+                tmp = os.path.join(SESSION, f"{pid}-{v}-neu.jpg")
+                r = pg.tidy(store.raw(pid), tmp, job[0], DPI, QUALITY, STRAIGHTEN, job[1])
+                with store.cv:
+                    if current():
+                        os.replace(tmp, store.image(pid))
+                        p.update(geo=r["geo"], w=r["w"], h=r["h"], ink=r["ink"], v=v + 1, tidy=True, ocr="wait")
+                        store.save()
+                log.info("Seite ausgerichtet: %.1f s, %.2f Grad, %d x %d, %d KB", time.monotonic() - began,
+                         r["geo"]["angle"], r["w"], r["h"], r["bytes"] // 1024)
+            else:
+                base = store.ocr_base(pid, v)
+                try:
+                    text, words = pg.recognize(store.image(pid), base, LANGS, DPI)
+                    log.info("Text erkannt: %.1f s, %d sichere Wörter", time.monotonic() - began, words)
+                except Exception as e:
+                    if current():
+                        log.warning("Texterkennung fehlgeschlagen: %s", e)
+                        pg.image_only_pdf(store.image(pid), base, DPI)
+                        status = "failed"
         except Exception:
-            log.exception("Seite konnte nicht verarbeitet werden")
-            status = "failed"
+            if current():
+                log.exception("Seite konnte nicht verarbeitet werden")
+                if job:
+                    p["tidy"] = True  # Dann eben unbearbeitet weiter.
+                    status = "wait"
+                else:
+                    status = "failed"
         with store.cv:
             if store.s["pages"].get(pid) is not p:
                 store.drop_files(pid)
             elif p["v"] == v:
-                p["ocr"] = status
-                p["words"] = words
-                p["dates"] = pg.best_dates(text)
-                store.save()
-            else:
-                p["ocr"] = "wait"  # Inzwischen gedreht: nochmals von vorne.
+                if not (job and status == "done"):
+                    p.update(ocr=status, words=words, dates=pg.best_dates(text))
+                    store.save()
+            elif p["ocr"] == "run":
+                p["ocr"] = "wait"  # Inzwischen geändert: nochmals von vorne.
                 store.save()
 
 
@@ -335,7 +380,7 @@ def scan():
         if not store.s["docs"]:
             clear()
         store.cancel = False
-        store.scan.update(running=True, count=0, error=None)
+        store.scan.update(running=True, cancelling=False, count=0, error=None, notice=None)
         store.save()
     threading.Thread(target=run_scan, daemon=True,
                      args=(source, bool(b.get("duplex")), bool(b.get("color", True)))).start()
@@ -344,13 +389,18 @@ def scan():
 
 @app.post("/api/scan/cancel")
 def scan_cancel():
-    store.cancel = True
+    with store.cv:
+        if store.scan["running"] and not store.cancel:
+            store.cancel = True
+            store.scan["cancelling"] = True
+            if store.job:
+                threading.Thread(target=scanner.cancel, args=(store.job,), daemon=True).start()
     return state()
 
 
 @app.post("/api/scan/dismiss")
 def scan_dismiss():
-    store.scan["error"] = None
+    store.scan.update(error=None, notice=None)
     return state()
 
 
@@ -360,6 +410,16 @@ def page(pid):
         if pid not in store.s["pages"]:
             abort(404)
         path = store.image(pid)
+        if request.args.get("size") == "raw":
+            # Vorlage zum Zuschneiden: das Original, nur grob richtig herum.
+            turn = (store.s["pages"][pid]["geo"] or {"turn": 0})["turn"]
+            small = os.path.join(SESSION, f"{pid}-edit{turn}.jpg")
+            if not os.path.exists(small):
+                im = pg.Image.open(store.raw(pid))
+                im.draft("RGB", (1300, 1800))
+                im.thumbnail((1300, 1800))
+                geometry.turned(im.convert("RGB"), turn).save(small, "JPEG", quality=82)
+            return send_file(small, mimetype="image/jpeg")
         if request.args.get("size") != "thumb":
             return send_file(path, mimetype="image/jpeg")
         v = store.s["pages"][pid]["v"]
@@ -379,9 +439,22 @@ def op():
     with store.cv:
         s = store.s
         if kind == "move":
-            src, dst = store.doc_of(b["page"]), store.doc(b["doc"])
-            src["pages"].remove(b["page"])
-            dst["pages"].insert(max(0, int(b["index"])), b["page"])
+            # index zählt ohne die verschobenen Seiten; fehlt er, kommen sie ans Ende.
+            moving = list(dict.fromkeys(b["pages"]))
+            dst = store.doc(b["doc"])
+            for pid in moving:
+                store.doc_of(pid)["pages"].remove(pid)
+            at = len(dst["pages"]) if b.get("index") is None else max(0, int(b["index"]))
+            dst["pages"][at:at] = moving
+        elif kind == "extract":
+            moving = set(b["pages"])
+            order = [p for d in s["docs"] for p in d["pages"] if p in moving]
+            if not order:
+                raise UserError("Diese Seiten gibt es nicht mehr.")
+            first = store.doc_of(order[0])
+            for pid in order:
+                store.doc_of(pid)["pages"].remove(pid)
+            s["docs"].insert(s["docs"].index(first) + 1, store.new_doc(order))
         elif kind == "split":
             d, i = store.doc(b["doc"]), int(b["index"])
             if not 0 < i < len(d["pages"]):
@@ -400,23 +473,46 @@ def op():
         elif kind == "delete":
             for pid in b["pages"]:
                 d = store.doc_of(pid)
-                s["trash"].append({"page": pid, "doc": d["id"], "index": d["pages"].index(pid)})
+                s["trash"].append({"page": pid, "doc": d["id"], "index": d["pages"].index(pid),
+                                   "place": s["docs"].index(d)})
                 d["pages"].remove(pid)
         elif kind == "restore":
-            t = next((t for t in s["trash"] if t["page"] == b["page"]), None)
-            if not t:
+            back = [t for t in s["trash"] if t["page"] in b["pages"]]
+            if not back:
                 raise UserError("Diese Seite gibt es nicht mehr.")
-            s["trash"].remove(t)
-            d = next((d for d in s["docs"] if d["id"] == t["doc"] and not d["filing"]), None)
-            if d:
-                d["pages"].insert(t["index"], t["page"])
-            else:
-                s["docs"].append(store.new_doc([t["page"]]))
+            for t in reversed(back):  # Zuletzt gelöscht, zuerst zurück: So stimmen die Plätze.
+                s["trash"].remove(t)
+                d = next((d for d in s["docs"] if d["id"] == t["doc"] and not d["filing"]), None)
+                if d is None:
+                    d = store.new_doc()
+                    if not any(x["id"] == t["doc"] for x in s["docs"]):
+                        d["id"] = t["doc"]
+                    s["docs"].insert(t.get("place", len(s["docs"])), d)
+                d["pages"].insert(min(t["index"], len(d["pages"])), t["page"])
         elif kind == "rotate":
+            turn = int(b["degrees"]) % 360
+            if turn not in (90, 180, 270):
+                abort(400)
+            for pid in b["pages"]:
+                store.doc_of(pid)
+                p = s["pages"][pid]
+                start = p["geo"] or {"turn": 0, "angle": 0.0, "crop": geometry.WHOLE}
+                p["w"], p["h"] = pg.quick_turn(store.image(pid), turn)
+                p.update(geo=geometry.quarter(start, turn), v=p["v"] + 1, tidy=False)
+                if p["ocr"] != "run":
+                    p["ocr"] = "wait"
+        elif kind == "adjust":
+            # Von Hand zugeschnitten, oder mit geo = null zurück auf automatisch.
             store.doc_of(b["page"])
             p = s["pages"][b["page"]]
-            p["w"], p["h"] = pg.rotate(store.image(b["page"]), int(b["degrees"]) % 360, QUALITY)
-            p.update(v=p["v"] + 1, manual=True)
+            geo = b.get("geo")
+            if geo is not None:
+                crop = [float(x) for x in geo["crop"]]
+                if not (-.2 <= crop[0] < crop[2] <= 1.2 and -.2 <= crop[1] < crop[3] <= 1.2
+                        and crop[2] - crop[0] > .03 and crop[3] - crop[1] > .03 and abs(float(geo["angle"])) <= 15):
+                    raise UserError("Dieser Ausschnitt ist zu klein.")
+                geo = {"turn": (p["geo"] or {"turn": 0})["turn"], "angle": float(geo["angle"]), "crop": crop}
+            p.update(geo=geo, clean=bool(b.get("clean", p["clean"])), v=p["v"] + 1, tidy=False)
             if p["ocr"] != "run":
                 p["ocr"] = "wait"
         elif kind == "edit":
@@ -458,8 +554,8 @@ def file():
 
 
 if __name__ == "__main__":
-    for _ in range(2):
-        threading.Thread(target=ocr_worker, daemon=True).start()
+    for _ in range(3):  # Ein Kern bleibt frei, und alles läuft mit tiefster Priorität.
+        threading.Thread(target=page_worker, daemon=True).start()
     from waitress import serve
     log.info("Scan-App bereit")
     serve(app, host="0.0.0.0", port=int(os.environ.get("SCAN_PORT", 8099)), threads=8, ident=None)

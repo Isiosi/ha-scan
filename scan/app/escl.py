@@ -22,8 +22,8 @@ SETTINGS = """<?xml version="1.0" encoding="UTF-8"?>
       <pwg:ContentRegionUnits>escl:ThreeHundredthsOfInches</pwg:ContentRegionUnits>
       <pwg:XOffset>0</pwg:XOffset>
       <pwg:YOffset>0</pwg:YOffset>
-      <pwg:Width>2480</pwg:Width>
-      <pwg:Height>3508</pwg:Height>
+      <pwg:Width>{width}</pwg:Width>
+      <pwg:Height>{height}</pwg:Height>
     </pwg:ScanRegion>
   </pwg:ScanRegions>
   <pwg:InputSource>{source}</pwg:InputSource>{duplex}
@@ -51,6 +51,7 @@ ADF_MESSAGES = {
 class Scanner:
     def __init__(self, url):
         self.base = url.rstrip("/")
+        self.areas = None
         self.http = requests.Session()
         self.http.verify = False
         # Nie über einen Proxy: Der Scanner steht im eigenen Netz.
@@ -75,11 +76,34 @@ class Scanner:
             "adf": root.findtext(f"{{{SCAN}}}AdfState") or "Unknown",
         }
 
+    def area(self, feeder, duplex):
+        """Der grösste Bereich in 1/300 Zoll, den der Scanner für diese Art annimmt.
+
+        Das Papier liegt nicht genau in der Ecke. Ein Ausschnitt in A4-Grösse würde
+        darum rechts und unten etwas abschneiden. Zugeschnitten wird erst danach.
+        """
+        if self.areas is None:
+            r = self._request("GET", "/eSCL/ScannerCapabilities")
+            areas = {}
+            try:
+                root = ET.fromstring(r.content)
+                for name in ("PlatenInputCaps", "AdfSimplexInputCaps", "AdfDuplexInputCaps"):
+                    caps = root.find(f".//{{{SCAN}}}{name}")
+                    if caps is not None:
+                        areas[name] = (int(caps.findtext(f"{{{SCAN}}}MaxWidth")), int(caps.findtext(f"{{{SCAN}}}MaxHeight")))
+            except (ET.ParseError, TypeError, ValueError):
+                areas = {}
+            self.areas = areas
+        name = "PlatenInputCaps" if not feeder else "AdfDuplexInputCaps" if duplex else "AdfSimplexInputCaps"
+        w, h = self.areas.get(name, (2480, 3508))
+        return min(w, 2600), min(h, 3600)  # A4 plus etwas Rand
+
     def start(self, source, duplex, color, dpi):
         """Startet einen Scan und gibt den Pfad des Auftrags zurück."""
         feeder = source == "feeder"
+        width, height = self.area(feeder, duplex)
         body = SETTINGS.format(
-            SCAN=SCAN, PWG=PWG, dpi=dpi,
+            SCAN=SCAN, PWG=PWG, dpi=dpi, width=width, height=height,
             source="Feeder" if feeder else "Platen",
             duplex=f"\n  <scan:Duplex>{'true' if duplex else 'false'}</scan:Duplex>" if feeder else "",
             color="RGB24" if color else "Grayscale8",
@@ -107,7 +131,14 @@ class Scanner:
         """Liefert die Seiten eines Auftrags nacheinander als JPEG."""
         count, busy_since = 0, None
         while not cancelled():
-            r = self._request("GET", job + "/NextDocument", timeout=120)
+            try:
+                r = self._request("GET", job + "/NextDocument", timeout=120)
+            except ScannerError:
+                if cancelled():
+                    return
+                raise
+            if cancelled():
+                return  # Was nach dem Abbrechen noch kommt, gehört nicht mehr dazu.
             if r.status_code == 200:
                 if not r.content.startswith(b"\xff\xd8"):
                     raise ScannerError("Der Scanner hat kein Bild geliefert.")
@@ -122,8 +153,7 @@ class Scanner:
                 time.sleep(1)
             else:
                 self._raise_adf(f"Der Scan ist abgebrochen ({r.status_code}).")
-        else:
-            self.cancel(job)
+        if cancelled():
             return
         # Nach einem Papierstau endet der Auftrag wie nach der letzten Seite.
         # Nur der Status verrät, dass Seiten fehlen könnten.
@@ -144,7 +174,20 @@ class Scanner:
         raise ScannerError(ADF_MESSAGES.get(adf, fallback))
 
     def cancel(self, job):
+        """Bricht einen Auftrag ab. Eigene Verbindung, weil die andere noch auf eine Seite wartet."""
         try:
-            self._request("DELETE", job)
-        except ScannerError:
+            requests.delete(self.base + job, timeout=15, verify=False, proxies={"http": "", "https": ""})
+        except requests.RequestException:
             pass
+
+    def wait_idle(self, limit=60):
+        """Wartet, bis das Gerät wirklich stillsteht."""
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            try:
+                if self.status()["state"] == "Idle":
+                    return True
+            except ScannerError:
+                pass
+            time.sleep(1)
+        return False

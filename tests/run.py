@@ -12,7 +12,7 @@ import requests
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(HERE, "..", "scan", "app")
 sys.path[:0] = [HERE, APP]
-from fakes import FakeScanner, fake_nas  # noqa: E402
+from fakes import FakeScanner, fake_nas, letter, receipt  # noqa: E402
 
 NASPORT, SCANPORT, PORT = 445, 9101, 9100
 tmp = tempfile.mkdtemp()
@@ -20,7 +20,7 @@ data, share = os.path.join(tmp, "data"), os.path.join(tmp, "nas")
 os.makedirs(data)
 json.dump({"scanner_url": f"http://127.0.0.1:{SCANPORT}", "nas_host": "127.0.0.1", "nas_share": "privat",
            "nas_path": "Dokumente", "nas_user": "scan", "nas_password": "geheim", "default_folder": "00 Eingang",
-           "ocr_languages": "deu+eng", "dpi": "300", "jpeg_quality": 75}, open(os.path.join(data, "options.json"), "w"))
+           "ocr_languages": "auto", "straighten": True, "whiten": True, "dpi": "300", "jpeg_quality": 75}, open(os.path.join(data, "options.json"), "w"))
 fake_nas(share, NASPORT)
 scanner = FakeScanner(SCANPORT)
 H = requests.Session()
@@ -84,48 +84,78 @@ def main():
         ok("Zweiter Scan gleichzeitig wird abgelehnt", post("api/scan", source="feeder").status_code == 409)
         s = until("Scan und Texterkennung", lambda s: idle(s) and s["pages"])
         ok("Auftrag verlangt Duplex aus dem Einzug", "<scan:Duplex>true" in scanner.requests[0] and "Feeder" in scanner.requests[0])
+        ok("Ganze Breite statt A4 verlangt", "<pwg:Width>2550<" in scanner.requests[0] and "<pwg:Height>3510<" in scanner.requests[0])
         d = s["docs"][0]; a, b, c, e = d["pages"]
         ok("Vier Seiten in einem Brief", len(s["docs"]) == 1 and len(d["pages"]) == 4)
         ok("Nur die leere Rückseite ist markiert", [s["pages"][p]["blank"] for p in d["pages"]] == [False, False, False, True])
-        ok("Kopfstehende Seite wurde gedreht", s["pages"][b]["v"] == 1 and s["pages"][a]["v"] == 0)
+        P = s["pages"]
+        ok("Kopfstehende Seite wurde gedreht", P[b]["geo"]["turn"] == 180 and P[a]["geo"]["turn"] == 0)
+        ok("Gerade gerückt: %s, %s" % (P[a]["geo"]["angle"], P[b]["geo"]["angle"]),
+           abs(P[a]["geo"]["angle"] - .8) < .1 and abs(P[b]["geo"]["angle"] + 1.1) < .1)
+        ok("Alle genau A4: " + str([(P[x]["w"], P[x]["h"], P[x]["geo"]) for x in d["pages"] if P[x]["w"] != 2480 or P[x]["h"] != 3508]), all((P[x]["w"], P[x]["h"]) == (2480, 3508) for x in d["pages"]))
         ok("Briefdatum steht vor Geburtsdatum: " + str(d["dates"]), d["dates"][0] == "2026-12-03")
 
         s = post("api/op", op="delete", pages=[e]).json()
         ok("Leere Seite gelöscht, zurückholbar", s["trash"] == [e] and len(s["docs"][0]["pages"]) == 3)
-        s = post("api/op", op="restore", page=e).json()
+        s = post("api/op", op="restore", pages=[e]).json()
         ok("Zurückgeholt am alten Platz", s["docs"][0]["pages"] == [a, b, c, e])
         post("api/op", op="delete", pages=[e])
         s = post("api/op", op="split", doc=d["id"], index=2).json()
         ok("Geteilt in zwei Briefe", [x["pages"] for x in s["docs"]] == [[a, b], [c]])
         d2 = s["docs"][1]
-        s = post("api/op", op="move", page=c, doc=d["id"], index=0).json()
+        s = post("api/op", op="move", pages=[c], doc=d["id"], index=0).json()
         ok("Verschoben, leerer Brief verschwindet", [x["pages"] for x in s["docs"]] == [[c, a, b]])
         s = post("api/op", op="split", doc=d["id"], index=1).json()
         s = post("api/op", op="merge", doc=s["docs"][1]["id"]).json()
         ok("Wieder verbunden", [x["pages"] for x in s["docs"]] == [[c, a, b]])
         post("api/op", op="split", doc=d["id"], index=1)
-        s = post("api/op", op="rotate", page=c, degrees=90).json()
-        ok("Von Hand gedreht", s["pages"][c]["w"] > s["pages"][c]["h"])
-        post("api/op", op="rotate", page=c, degrees=270)
+        s = post("api/op", op="extract", pages=[b, c]).json()
+        ok("Mehrere in einen neuen Brief, in Reihenfolge", [x["pages"] for x in s["docs"]] == [[c, b], [a]])
+        s = post("api/op", op="move", pages=[c, b], doc=s["docs"][1]["id"]).json()
+        ok("Mehrere ans Ende verschoben", [x["pages"] for x in s["docs"]] == [[a, c, b]])
+        s = post("api/op", op="delete", pages=[a, b]).json()
+        s = post("api/op", op="restore", pages=[a, b]).json()
+        ok("Mehrere gelöscht und zurückgeholt", [x["pages"] for x in s["docs"]] == [[a, c, b]])
+        s = post("api/op", op="extract", pages=[c]).json()
+        before = [x["pages"] for x in s["docs"]]
+        post("api/op", op="delete", pages=[a, b, c])
+        s = post("api/op", op="restore", pages=[a, b, c]).json()
+        ok("Alles gelöscht und in gleicher Ordnung zurück", [x["pages"] for x in s["docs"]] == before)
+        post("api/op", op="delete", pages=[c])
+        s = post("api/op", op="restore", pages=[c]).json()
+        one = next(x["id"] for x in s["docs"] if x["pages"] == [c])
+        post("api/op", op="move", pages=[a, b], doc=next(x["id"] for x in s["docs"] if a in x["pages"]))
+        s = post("api/op", op="rotate", pages=[c, a], degrees=90).json()
+        ok("Zwei Seiten von Hand gedreht", all(s["pages"][x]["w"] > s["pages"][x]["h"] for x in (a, c)))
+        s = until("Fertig gedreht", idle)
+        ok("Gedreht bleibt gedreht: " + str([(s["pages"][x]["w"], s["pages"][x]["geo"]) for x in (a, c)]), all(s["pages"][x]["w"] == 3508 and s["pages"][x]["geo"]["turn"] == 90 for x in (a, c)))
+        post("api/op", op="rotate", pages=[c, a], degrees=270)
+        post("api/op", op="adjust", page=c, geo={"angle": 1.5, "crop": [.1, .1, .9, .5]}, clean=False)
+        s = until("Zugeschnitten", idle)
+        ok("Von Hand zugeschnitten: %d x %d" % (s["pages"][c]["w"], s["pages"][c]["h"]), (s["pages"][c]["w"], s["pages"][c]["h"]) == (2040, 1404))
+        ok("Unsinniger Ausschnitt abgelehnt", post("api/op", op="adjust", page=c, geo={"angle": 0, "crop": [.5, .5, .4, .9]}).status_code == 409)
+        post("api/op", op="adjust", page=c, geo=None, clean=True)
+        s = until("Wieder automatisch", idle)
+        ok("Zurück auf automatisch", (s["pages"][c]["w"], s["pages"][c]["h"]) == (2480, 3508))
 
         srv.kill(); srv.wait(); srv = launch()
         s = until("Neustart", idle)
-        ok("Stapel überlebt einen Absturz", [x["pages"] for x in s["docs"]] == [[c], [a, b]])
+        ok("Stapel überlebt einen Absturz", sorted(x["pages"] for x in s["docs"]) == sorted([[c], [a, b]]))
 
         ok("Ordner ohne Systemordner", H.get(U + "api/folders").json()["folders"] == ["00 Eingang", "01 Dokumente"])
         ok("Unterordner", H.get(U + "api/folders", params={"path": "01 Dokumente"}).json()["folders"] == ["Steuern", "Versicherung"])
         ok("Kein Ausbruch aus dem Ordner", H.get(U + "api/folders", params={"path": "../.."}).status_code == 409)
-        x, y = s["docs"][0]["id"], s["docs"][1]["id"]
+        x, y = (next(q["id"] for q in s["docs"] if q["pages"] == w) for w in ([c], [a, b]))
         ok("Verbotene Zeichen abgelehnt", post("api/file", doc=x, name="a/b", folder="00 Eingang").status_code == 409)
 
         base = os.path.join(share, "Dokumente", "01 Dokumente", "Versicherung")
         first = "2026-12-03 Muster Versicherung Prämie"
         post("api/file", doc=y, name=first, folder="01 Dokumente/Versicherung")
-        s = until("Ablegen", lambda s: len(s["docs"]) == 1 or s["docs"][1]["error"])
+        s = until("Ablegen", lambda s: len(s["docs"]) == 1 or any(q["error"] for q in s["docs"]))
         path = os.path.join(base, first + ".pdf")
         ok("PDF liegt auf dem NAS", os.path.exists(path))
         if len(s["docs"]) == 2:
-            print("   ", s["docs"][1]["error"])
+            print("   ", [q["error"] for q in s["docs"]])
         txt = text_of(path)
         ok("Zwei Seiten, durchsuchbar, auch die gedrehte", txt.count("\f") == 2 and "Anpassung Ihrer Versicherung" in txt and "Seite zwei" in txt)
         ok("Umlaute stimmen", "bestätigen" in txt and "nächsten" in txt)
@@ -147,6 +177,31 @@ def main():
         ok("Zuletzt benutzte Ordner gemerkt", s["recent"] == ["00 Eingang", "01 Dokumente/Versicherung"])
 
         ok("Leerer Einzug wird gemeldet", post("api/scan", source="feeder").json().get("error") == "Im Einzug liegt kein Papier.")
+        scanner.adf, scanner.slow = "ScannerAdfLoaded", 1
+        post("api/scan", source="feeder", duplex=True)
+        until("Erste Seite", lambda s: s["pages"])
+        t = time.time()
+        s = post("api/scan/cancel").json()
+        ok("Abbrechen ist sofort zu sehen", s["scan"]["cancelling"] and time.time() - t < .5)
+        s = until("Abgebrochen", lambda s: not s["scan"]["running"])
+        ok("Fertig erst, wenn der Scanner steht (%.1f s)" % (time.time() - t), time.time() - t > 2 and s["scan"]["notice"] and not s["scan"]["error"])
+        ok("Bisherige Seiten bleiben: %d" % len(s["pages"]), 1 <= len(s["pages"]) < 4)
+        until("Ruhe", idle)
+        post("api/op", op="discard")
+        scanner.adf, scanner.slow = "ScannerAdfLoaded", 0
+        english = ["Example Company Ltd", "", "Dear Mr Sample", "", "Thank you for your letter. We are happy to confirm",
+                   "that the contract is valid and that you will receive", "the invoice for the next year by the end of this month.",
+                   "Please do not hesitate to contact us with any questions.", "Yours sincerely"]
+        scanner.queue = [receipt(), letter(english)]
+        post("api/scan", source="platen")
+        s = until("Beleg", lambda s: idle(s) and len(s["pages"]) == 2)
+        q = s["pages"][s["docs"][0]["pages"][0]]
+        ok("Beleg zugeschnitten: %d x %d, %.2f Grad" % (q["w"], q["h"], q["geo"]["angle"]),
+           abs(q["w"] - 900) < 30 and abs(q["h"] - 1500) < 30 and abs(q["geo"]["angle"] - 2) < .15)
+        post("api/file", doc=s["docs"][0]["id"], name="Beleg und Brief", folder="00 Eingang")
+        until("Beleg abgelegt", lambda s: not s["docs"])
+        txt = text_of(os.path.join(share, "OneDrive" if os.path.exists(os.path.join(share, "OneDrive")) else "Dokumente", "00 Eingang", "Beleg und Brief.pdf"))
+        ok("Englischer Brief auf Englisch erkannt", "contract is valid" in txt and "Yours sincerely" in txt and "Gipfeli" in txt)
         scanner.adf, scanner.jam_after = "ScannerAdfLoaded", 2
         post("api/scan", source="feeder", duplex=False, color=False)
         s = until("Papierstau", lambda s: not s["scan"]["running"])
@@ -160,4 +215,6 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(bool(main()))
+    result = main()
+    sys.stdout.flush()
+    os._exit(bool(result))  # Das simulierte NAS lässt sich nicht sauber beenden.

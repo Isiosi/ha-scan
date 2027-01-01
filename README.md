@@ -6,6 +6,8 @@ Eine App für Home Assistant, die Briefe über einen Netzwerkscanner mit eSCL (A
 - Leere Seiten werden markiert, gelöscht wird erst auf Tippen
 - Seiten verschieben, drehen, löschen und einen Stapel in mehrere Briefe trennen
 - Das Dokument beim Benennen gross lesen, Datum aus dem Text übernehmen
+- Automatisch geradegerückt, zugeschnitten und aufgehellt, von Hand korrigierbar
+- Mehrere Seiten auswählen und gemeinsam bearbeiten
 - Texterkennung mit Tesseract, auf dem Kopf stehende Seiten werden gedreht
 - Ablage per SMB. Es wird nie eine Datei überschrieben, und die Scans werden erst gelöscht, wenn die Kopie auf dem NAS geprüft ist
 
@@ -24,6 +26,8 @@ Einzelheiten stehen in [scan/DOCS.md](scan/DOCS.md).
 | `scan/app/server.py` | Webserver, aktueller Stapel, Hintergrundarbeiten |
 | `scan/app/escl.py` | Scanner steuern |
 | `scan/app/pages.py` | Leere Seiten, Drehen, Texterkennung, PDF, Datumssuche |
+| `scan/app/geometry.py` | Neigung und Papierkanten finden, zuschneiden, aufhellen |
+| `scan/app/tidy.py` | Eigener Prozess je Seite für diese Arbeit |
 | `scan/app/nas.py` | Ordner lesen und PDFs ablegen |
 | `scan/app/static/index.html` | Oberfläche |
 | `tests/run.py` | Ganzer Ablauf mit simuliertem Scanner und NAS |

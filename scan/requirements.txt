@@ -3,3 +3,4 @@ waitress>=3.0,<4
 requests>=2.32,<3
 pillow>=11,<14
 smbprotocol>=1.15,<2
+numpy>=2.0,<3

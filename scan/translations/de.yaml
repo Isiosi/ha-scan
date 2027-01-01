@@ -21,8 +21,14 @@ configuration:
     name: Vorgeschlagener Ordner
     description: Wird beim Speichern zuerst vorgeschlagen
   ocr_languages:
-    name: Sprachen der Texterkennung
-    description: "deu, eng, fra, ita, mit + verbunden. Mehr Sprachen brauchen mehr Zeit."
+    name: Sprache der Texterkennung
+    description: "auto erkennt Deutsch, Englisch, Französisch und Italienisch selbst. Fest einstellen geht mit deu, eng, fra oder ita."
+  straighten:
+    name: Geraderücken und zuschneiden
+    description: Richtet jede Seite automatisch aus und schneidet sie aufs Papier zu
+  whiten:
+    name: Papier aufhellen
+    description: Macht den grauen Papierton weiss und die PDFs deutlich kleiner
   dpi:
     name: Auflösung
     description: 300 dpi reicht für Briefe
