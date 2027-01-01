@@ -1,0 +1,157 @@
+"""Ordner lesen und PDFs ablegen, per SMB und nur unterhalb des eingestellten Ordners."""
+import hashlib
+import ntpath
+import re
+import unicodedata
+
+import smbclient
+from smbprotocol.exceptions import (
+    LogonFailure, SMBAuthenticationError, SMBException, SMBOSError,
+)
+
+
+class NasError(Exception):
+    pass
+
+
+class NameTaken(NasError):
+    pass
+
+
+FORBIDDEN = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def clean_name(name):
+    """Prüft einen Dateinamen so, dass NAS und OneDrive ihn beide annehmen."""
+    name = unicodedata.normalize("NFC", name or "").strip()
+    if name.lower().endswith(".pdf"):
+        name = name[:-4].rstrip()
+    if not name:
+        raise NasError("Der Name fehlt noch.")
+    if FORBIDDEN.search(name):
+        raise NasError('Diese Zeichen gehen nicht im Namen: \\ / : * ? " < > |')
+    if name.startswith((".", "~$")) or name.endswith("."):
+        raise NasError("Der Name darf nicht mit einem Punkt beginnen oder enden.")
+    if len(name.encode()) > 200:
+        raise NasError("Der Name ist zu lang.")
+    return name + ".pdf"
+
+
+def split_folder(folder):
+    parts = [p for p in (folder or "").split("/") if p]
+    for p in parts:
+        if p in (".", "..") or FORBIDDEN.search(p):
+            raise NasError("Dieser Ordner ist ungültig.")
+    return parts
+
+
+def missing(e):
+    """NAS-Geräte melden «gibt es nicht» unterschiedlich."""
+    return e.errno == 2 or getattr(e, "ntstatus", 0) in (0xC000000F, 0xC0000034, 0xC000003A)
+
+
+class Nas:
+    def __init__(self, host, share, path, user, password):
+        self.host, self.share, self.user, self.password = host, share, user, password
+        self.root = [p for p in re.split(r"[\\/]", path or "") if p]
+
+    def _path(self, *parts):
+        return ntpath.join(rf"\\{self.host}\{self.share}", *self.root, *parts)
+
+    def _run(self, fn):
+        if not (self.host and self.share and self.user and self.password):
+            raise NasError("Die Angaben zum NAS fehlen noch in den Einstellungen der App.")
+        auth = {"username": self.user, "password": self.password, "connection_timeout": 10}
+        for last in (False, True):
+            try:
+                return fn(auth)
+            except (LogonFailure, SMBAuthenticationError) as e:
+                smbclient.reset_connection_cache(fail_on_error=False)
+                raise NasError("Das NAS lehnt Benutzer oder Passwort ab.") from e
+            except SMBOSError:
+                raise
+            except (SMBException, ValueError, OSError) as e:
+                # Nach längerer Pause ist die Verbindung tot: einmal neu aufbauen.
+                smbclient.reset_connection_cache(fail_on_error=False)
+                if last:
+                    raise NasError("Das NAS ist nicht erreichbar.") from e
+
+    def folders(self, folder):
+        parts = split_folder(folder)
+
+        def work(auth):
+            with smbclient.scandir(self._path(*parts), **auth) as it:
+                names = [e.name for e in it if e.is_dir()]
+            hidden = (".", "#", "@", "$")
+            return sorted((n for n in names if not n.startswith(hidden)), key=str.casefold)
+        try:
+            return self._run(work)
+        except SMBOSError as e:
+            raise NasError(self._explain(e, "Der Ordner lässt sich nicht öffnen.")) from e
+
+    def exists(self, folder, name):
+        parts = split_folder(folder)
+
+        def work(auth):
+            try:
+                smbclient.stat(self._path(*parts, name), **auth)
+                return True
+            except SMBOSError as e:
+                if missing(e):
+                    return False
+                raise
+        try:
+            return self._run(work)
+        except SMBOSError as e:
+            raise NasError(self._explain(e, "Der Ordner lässt sich nicht öffnen.")) from e
+
+    def free_name(self, folder, name):
+        stem, n = name[:-4], 2
+        while self.exists(folder, f"{stem} ({n}).pdf"):
+            n += 1
+        return f"{stem} ({n})"
+
+    def store(self, folder, name, source):
+        """Legt die Datei ab, liest sie zurück und vergleicht. Überschreibt nie."""
+        target = self._path(*split_folder(folder), name)
+        data = open(source, "rb").read()
+        want = hashlib.sha256(data).hexdigest()
+        if self.exists(folder, name):
+            raise NameTaken("In diesem Ordner gibt es schon eine Datei mit diesem Namen.")
+
+        def write(auth):
+            created = False
+            try:
+                with smbclient.open_file(target, mode="xb", **auth) as f:
+                    created = True
+                    for i in range(0, len(data), 1 << 20):
+                        f.write(data[i:i + (1 << 20)])
+                got = hashlib.sha256()
+                with smbclient.open_file(target, mode="rb", share_access="r", **auth) as f:
+                    while chunk := f.read(1 << 20):
+                        got.update(chunk)
+                if got.hexdigest() != want:
+                    raise NasError("Die Datei ist unvollständig angekommen.")
+            except Exception:
+                # Nur wegräumen, was dieser Versuch selbst angelegt hat.
+                if created:
+                    try:
+                        smbclient.remove(target, **auth)
+                    except Exception:
+                        pass
+                raise
+        try:
+            self._run(write)
+        except SMBOSError as e:
+            if e.errno == 17:
+                raise NameTaken("In diesem Ordner gibt es schon eine Datei mit diesem Namen.") from e
+            raise NasError(self._explain(e, "Das NAS hat die Datei nicht angenommen.")) from e
+
+    @staticmethod
+    def _explain(e, fallback):
+        if missing(e):
+            return "Diesen Ordner gibt es auf dem NAS nicht."
+        return {
+            13: "Der NAS-Benutzer hat hier keine Rechte.",
+            28: "Auf dem NAS ist kein Platz mehr.",
+        }.get(e.errno, fallback)

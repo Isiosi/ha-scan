@@ -1,0 +1,35 @@
+# HA Scan
+
+Eine App für Home Assistant, die Briefe über einen Netzwerkscanner mit eSCL (AirScan) einliest und als durchsuchbare PDFs auf einem NAS ablegt. Alles läuft im Heimnetz, ohne Cloud, ohne Konto und ohne Hersteller-App. Entwickelt für den Epson XP-7100.
+
+- Ein- und beidseitig aus dem Einzug oder vom Flachbett scannen
+- Leere Seiten werden markiert, gelöscht wird erst auf Tippen
+- Seiten verschieben, drehen, löschen und einen Stapel in mehrere Briefe trennen
+- Das Dokument beim Benennen gross lesen, Datum aus dem Text übernehmen
+- Texterkennung mit Tesseract, auf dem Kopf stehende Seiten werden gedreht
+- Ablage per SMB. Es wird nie eine Datei überschrieben, und die Scans werden erst gelöscht, wenn die Kopie auf dem NAS geprüft ist
+
+## Installieren
+
+1. In Home Assistant im App-Store dieses Repository hinzufügen: `https://github.com/Isiosi/ha-scan`
+2. «Scan» installieren, in der Konfiguration Scanner und NAS eintragen, starten
+3. «Scan» erscheint in der Seitenleiste
+
+Einzelheiten stehen in [scan/DOCS.md](scan/DOCS.md).
+
+## Aufbau
+
+| Datei | Aufgabe |
+|---|---|
+| `scan/app/server.py` | Webserver, aktueller Stapel, Hintergrundarbeiten |
+| `scan/app/escl.py` | Scanner steuern |
+| `scan/app/pages.py` | Leere Seiten, Drehen, Texterkennung, PDF, Datumssuche |
+| `scan/app/nas.py` | Ordner lesen und PDFs ablegen |
+| `scan/app/static/index.html` | Oberfläche |
+| `tests/run.py` | Ganzer Ablauf mit simuliertem Scanner und NAS |
+
+Für ein Update die Version in `scan/config.yaml` erhöhen und `scan/CHANGELOG.md` ergänzen. Home Assistant baut die App auf dem Gerät selbst.
+
+Tests (brauchen Tesseract, qpdf, poppler-utils, Port 445 und `pip install -r scan/requirements.txt impacket`): `python3 tests/run.py`
+
+In dieses Repository gehören keine Zugangsdaten und keine echten Dokumente.

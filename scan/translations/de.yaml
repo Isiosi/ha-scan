@@ -1,0 +1,31 @@
+configuration:
+  scanner_url:
+    name: Adresse des Scanners
+    description: "Zum Beispiel https://192.168.1.50. Der Scanner muss eSCL (AirScan) können."
+  nas_host:
+    name: Adresse des NAS
+    description: IP-Adresse oder Name
+  nas_share:
+    name: Freigegebener Ordner
+    description: Name der SMB-Freigabe auf dem NAS
+  nas_path:
+    name: Ordner in der Freigabe
+    description: Nur dieser Ordner und seine Unterordner stehen in der App zur Auswahl
+  nas_user:
+    name: NAS-Benutzer
+    description: Am besten ein eigener Benutzer, der nur diesen Ordner beschreiben darf
+  nas_password:
+    name: NAS-Passwort
+    description: Bleibt in Home Assistant
+  default_folder:
+    name: Vorgeschlagener Ordner
+    description: Wird beim Speichern zuerst vorgeschlagen
+  ocr_languages:
+    name: Sprachen der Texterkennung
+    description: "deu, eng, fra, ita, mit + verbunden. Mehr Sprachen brauchen mehr Zeit."
+  dpi:
+    name: Auflösung
+    description: 300 dpi reicht für Briefe
+  jpeg_quality:
+    name: Bildqualität im PDF
+    description: 40 bis 95. Höher heisst grössere Dateien.
