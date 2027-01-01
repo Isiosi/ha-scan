@@ -52,6 +52,7 @@ class Scanner:
     def __init__(self, url):
         self.base = url.rstrip("/")
         self.areas = None
+        self.name = self.capacity = None
         self.http = requests.Session()
         self.http.verify = False
         # Nie über einen Proxy: Der Scanner steht im eigenen Netz.
@@ -76,24 +77,38 @@ class Scanner:
             "adf": root.findtext(f"{{{SCAN}}}AdfState") or "Unknown",
         }
 
+    def about(self):
+        """Modellname und Fassungsvermögen des Einzugs, wie sie der Scanner selbst nennt."""
+        self._capabilities()
+        return {"name": self.name, "capacity": self.capacity}
+
+    def _capabilities(self):
+        if self.areas is not None:
+            return
+        r = self._request("GET", "/eSCL/ScannerCapabilities")
+        areas = {}
+        try:
+            root = ET.fromstring(r.content)
+            name = (root.findtext(f"{{{PWG}}}MakeAndModel") or "").strip()
+            name = re.sub(r"\s+Series$", "", name)
+            self.name = " ".join(w.title() if w.isalpha() and w.isupper() and len(w) > 3 else w for w in name.split()) or None
+            sheets = root.findtext(f".//{{{SCAN}}}FeederCapacity")
+            self.capacity = int(sheets) if sheets and sheets.isdigit() else None
+            for part in ("PlatenInputCaps", "AdfSimplexInputCaps", "AdfDuplexInputCaps"):
+                caps = root.find(f".//{{{SCAN}}}{part}")
+                if caps is not None:
+                    areas[part] = (int(caps.findtext(f"{{{SCAN}}}MaxWidth")), int(caps.findtext(f"{{{SCAN}}}MaxHeight")))
+        except (ET.ParseError, TypeError, ValueError):
+            areas = {}
+        self.areas = areas
+
     def area(self, feeder, duplex):
         """Der grösste Bereich in 1/300 Zoll, den der Scanner für diese Art annimmt.
 
         Das Papier liegt nicht genau in der Ecke. Ein Ausschnitt in A4-Grösse würde
         darum rechts und unten etwas abschneiden. Zugeschnitten wird erst danach.
         """
-        if self.areas is None:
-            r = self._request("GET", "/eSCL/ScannerCapabilities")
-            areas = {}
-            try:
-                root = ET.fromstring(r.content)
-                for name in ("PlatenInputCaps", "AdfSimplexInputCaps", "AdfDuplexInputCaps"):
-                    caps = root.find(f".//{{{SCAN}}}{name}")
-                    if caps is not None:
-                        areas[name] = (int(caps.findtext(f"{{{SCAN}}}MaxWidth")), int(caps.findtext(f"{{{SCAN}}}MaxHeight")))
-            except (ET.ParseError, TypeError, ValueError):
-                areas = {}
-            self.areas = areas
+        self._capabilities()
         name = "PlatenInputCaps" if not feeder else "AdfDuplexInputCaps" if duplex else "AdfSimplexInputCaps"
         w, h = self.areas.get(name, (2480, 3508))
         return min(w, 2600), min(h, 3600)  # A4 plus etwas Rand

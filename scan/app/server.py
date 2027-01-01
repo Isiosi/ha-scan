@@ -6,6 +6,7 @@ import shutil
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
@@ -27,6 +28,7 @@ INGRESS_IP = "172.30.32.2"  # Nur Home Assistant selbst darf die App ansprechen.
 SESSION = os.path.join(DATA, "session")
 STATE = os.path.join(SESSION, "state.json")
 RECENT = os.path.join(DATA, "recent.json")
+HISTORY = os.path.join(DATA, "history.json")
 LEARNED = os.path.join(DATA, "learned.json")
 BLANK_INK = 0.0006
 
@@ -90,6 +92,11 @@ class Store:
                 self.recent = json.load(f)
         except (OSError, ValueError):
             self.recent = []
+        try:
+            with open(HISTORY, encoding="utf-8") as f:
+                self.history = json.load(f)
+        except (OSError, ValueError):
+            self.history = [dict(f) for f in reversed(self.s["filed"])]
         os.makedirs(SESSION, exist_ok=True)
 
     @staticmethod
@@ -188,7 +195,7 @@ class Store:
                         "flip": self.can_flip()}
             return {
                 "docs": docs, "pages": pages, "pair": pair, "trash": [t["page"] for t in self.s["trash"]],
-                "filed": self.s["filed"], "scan": dict(self.scan), "recent": self.recent,
+                "filed": self.s["filed"], "history": self.history[:12], "scan": dict(self.scan), "recent": self.recent,
                 "default_folder": OPT.get("default_folder") or "",
                 "configured": {"scanner": bool(OPT.get("scanner_url")),
                                "nas": bool(OPT.get("nas_host") and OPT.get("nas_password"))},
@@ -435,6 +442,7 @@ def file_doc(did):
             store.cv.wait_for(lambda: all(store.s["pages"][p]["ocr"] in ("done", "failed") for p in pids))
             parts = [store.ocr_base(p, store.s["pages"][p]["v"]) + ".pdf" for p in pids]
         pg.merge(parts, out)
+        size = os.path.getsize(out)
         nas.store(folder, filename, out)
         try:
             hints.learn(folder, filename, hints.text(pids))
@@ -460,6 +468,9 @@ def file_doc(did):
                 store.s["pages"].pop(p)
                 store.drop_files(p)
             store.s["filed"].append({"name": filename, "folder": folder, "pages": len(pids)})
+            store.history = [{"name": filename, "folder": folder, "pages": len(pids), "bytes": size,
+                              "time": datetime.now(timezone.utc).isoformat(timespec="seconds")}, *store.history][:50]
+            write_json(HISTORY, store.history)
             store.recent = [folder] + [f for f in store.recent if f != folder][:5]
             write_json(RECENT, store.recent)
             if not store.s["docs"] and not store.scan["running"]:
@@ -507,6 +518,13 @@ def index():
     return send_from_directory(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"), "index.html")
 
 
+@app.get("/static/<name>")
+def static_file(name):
+    if name not in ("app.css", "app.js", "archivo.woff2"):
+        abort(404)
+    return send_from_directory(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"), name)
+
+
 @app.get("/api/state")
 def state():
     return jsonify(store.view())
@@ -516,7 +534,21 @@ def state():
 def scanner_status():
     if not OPT.get("scanner_url"):
         raise UserError("Die Adresse des Scanners fehlt noch in den Einstellungen der App.")
-    return jsonify(scanner.status())
+    return jsonify({**scanner.status(), **scanner.about()})
+
+
+@app.get("/api/system")
+def system():
+    """Was die Startseite über Ablage und Einstellungen zeigt."""
+    try:
+        nas.folders("")
+        ok, error = True, None
+    except NasError as e:
+        ok, error = False, str(e)
+    senders = {k[0] for k in hints.names.senders}
+    return jsonify(nas={"ok": ok, "error": error, "free": nas.free() if ok else None},
+                   learned={"files": len(hints.files), "senders": len(senders)} if LEARN_FROM else None,
+                   dpi=DPI, address=(OPT.get("scanner_url") or "").split("//")[-1].strip("/"))
 
 
 def trash(pid, d):

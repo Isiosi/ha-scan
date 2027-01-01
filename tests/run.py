@@ -249,9 +249,14 @@ def main():
         s = until("Zweites Ablegen", lambda s: not s["docs"])
         ok("Zusammenfassung zeigt beide", [f["pages"] for f in s["filed"]] == [2, 1])
         left = [f for f in os.listdir(os.path.join(data, "session")) if f != "state.json"]
+        ok("Verlauf, neuster zuerst", [f["name"][:10] for f in s["history"]] == ["2026-11-15", first[:10]] and s["history"][0]["bytes"] > 20_000)
         ok("Auf dem Pi bleibt nichts liegen", left == [])
         ok("Zuletzt benutzte Ordner gemerkt", s["recent"] == ["00 Eingang", "01 Dokumente/Versicherung"])
 
+        about, info = H.get(U + "api/scanner").json(), H.get(U + "api/system").json()
+        ok("Scanner nennt seinen Namen", (about["name"], about["capacity"]) == ("Muster XY-100", 30))
+        ok("Angaben zu Ablage und Gelerntem", info["nas"]["ok"] and info["learned"]["files"] >= 3)
+        ok("Nur die eigenen Dateien der Oberfläche", H.get(U + "static/app.js").ok and H.get(U + "static/archivo-LICENSE.txt").status_code == 404)
         ok("Leerer Einzug wird gemeldet", post("api/scan", source="feeder").json().get("error") == "Im Einzug liegt kein Papier.")
         scanner.adf, scanner.slow = "ScannerAdfLoaded", 1
         post("api/scan", source="feeder", duplex=True)

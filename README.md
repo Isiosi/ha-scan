@@ -32,7 +32,7 @@ Einzelheiten stehen in [scan/DOCS.md](scan/DOCS.md).
 | `scan/app/tidy.py` | Eigener Prozess je Seite für diese Arbeit |
 | `scan/app/suggest.py` | Vorschläge für Name und Ordner |
 | `scan/app/nas.py` | Ordner lesen und PDFs ablegen |
-| `scan/app/static/index.html` | Oberfläche |
+| `scan/app/static/` | Oberfläche (HTML, CSS, JavaScript) und die Schrift Archivo unter der SIL Open Font License |
 | `tests/run.py` | Ganzer Ablauf mit simuliertem Scanner und NAS |
 
 Für ein Update die Version in `scan/config.yaml` erhöhen und `scan/CHANGELOG.md` ergänzen. Home Assistant baut die App auf dem Gerät selbst.

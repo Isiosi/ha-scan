@@ -89,6 +89,13 @@ class Nas:
         except SMBOSError as e:
             raise NasError(self._explain(e, "Der Ordner lässt sich nicht öffnen.")) from e
 
+    def free(self):
+        """Freier Platz in Bytes, oder None, wenn das NAS ihn nicht verrät."""
+        try:
+            return self._run(lambda auth: smbclient.stat_volume(self._path(), **auth).caller_available_size)
+        except Exception:  # Nicht jedes NAS kennt diese Abfrage, und wichtig ist sie nicht.
+            return None
+
     def names(self, folder, limit=20000):
         """Alle PDF-Namen unterhalb eines Ordners als (Ordner, Name). Nur Namen, keine Inhalte."""
         found, todo = [], ["/".join(split_folder(folder))]

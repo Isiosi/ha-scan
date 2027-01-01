@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.4.0
+
+- Neue Gestaltung für Handy, Tablet und Computer. Auf breiten Bildschirmen steht die Seite gross neben den Briefen, beim Benennen gibt es eine Liste aller Briefe
+- Die Startseite zeigt das Vorlagenglas mit dem, was gleich passiert: Papier da oder nicht, farbig oder grau, beidseitig oder Flachbett
+- Mehr Auskunft: Name des Scanners, Zustand des NAS, und was zuletzt wohin abgelegt wurde
+- «In zwei Durchgängen» ist unter «Weitere Optionen» und gilt jeweils nur für einen Stapel
+- Tastatur am Computer: Pfeiltasten blättern, Entf löscht, Esc hebt die Auswahl auf
+
 ## 1.3.0
 
 - Vorschläge beim Benennen: Absender, Dokumentart und Ordner zum Antippen. Gelernt aus deinen eigenen Dateinamen und Ordnern, ohne KI-Modell und ohne dass etwas das Haus verlässt
