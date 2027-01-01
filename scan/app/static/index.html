@@ -60,6 +60,10 @@ footer button{white-space:nowrap}
 .thumb b{position:absolute;left:4px;bottom:4px;background:var(--card);border-radius:5px;padding:0 6px;font-size:13px;line-height:20px;box-shadow:var(--shade)}
 .thumb i{position:absolute;right:4px;top:4px;background:var(--accent);color:var(--on);border-radius:5px;padding:0 7px;font:600 13px/21px system-ui,sans-serif}
 .cell.blank .thumb{border:2px dashed var(--accent)}
+.cell .kill{position:absolute;right:2px;top:2px;width:44px;height:44px;min-height:0;padding:0;border:0;background:none;color:#fff;display:grid;place-items:center;z-index:1}
+.kill::before{content:"";position:absolute;inset:4px;border-radius:50%;background:#c62828;box-shadow:0 1px 4px rgba(0,0,0,.45)}.kill svg{position:relative;width:19px;height:19px}
+.picking .kill{display:none}
+.thumb i.low{top:auto;bottom:4px}.thumb i.warn{top:auto;bottom:4px;background:var(--badbg);color:var(--bad)}
 .cell.drag{opacity:.3}
 .cell.before::after,.cell.after::after{content:"";position:absolute;top:0;bottom:0;width:4px;border-radius:2px;background:var(--accent);z-index:2}
 .cell.before::after{left:13px}.cell.after::after{right:-5px}
@@ -110,6 +114,7 @@ label{font-size:14px;color:var(--soft);display:grid;gap:4px}
 .chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;align-items:center;min-height:38px}
 .chips button{min-height:38px;padding:5px 12px;white-space:nowrap;border-radius:19px;flex:none}
 .chips button[aria-pressed=true]{background:var(--tint);border-color:var(--accent)}
+.chips button.hint{border-color:var(--accent);color:var(--accent)}.chips button.hint[aria-pressed=true]{color:var(--ink)}
 .chips span{color:var(--soft);font-size:14px;white-space:nowrap}
 .folder{display:flex;align-items:center;gap:10px;text-align:left;width:100%}
 .folder span{flex:1;overflow-wrap:anywhere}
@@ -240,23 +245,25 @@ async function remove(pages){
   note(pages.length===1?"Seite gelöscht.":`${pages.length} Seiten gelöscht.`,{label:"Zurückholen",run:()=>act({op:"restore",pages})});return true;
 }
 function drawSort(){
-  const sig="sort"+JSON.stringify([S.docs.map(d=>[d.id,d.pages,d.name,d.filing,d.error]),Object.entries(S.pages).map(([k,p])=>[k,p.v,p.blank,p.tidy]),S.trash,S.scan,S.pair,[...sel]]);
+  const sig="sort"+JSON.stringify([S.docs.map(d=>[d.id,d.pages,d.name,d.filing,d.error]),Object.entries(S.pages).map(([k,p])=>[k,p.v,p.blank,p.tidy,p.cut]),S.trash,S.scan,S.pair,[...sel]]);
   if(sig===drawn)return;drawn=sig;
   const top=$("#view").scrollTop,wasSort=!!$(".docs");
   const docs=el("div",{class:"docs"+(sel.size?" picking":"")});
   const pair=S.pair,wait=pair?.phase==="wait"&&!S.scan.running;
   if(wait&&!sel.size)docs.append(el("section",{class:"pair"},el("div",{},el("strong",{textContent:"Jetzt die Rückseiten"}),`Nimm den ganzen Stapel (${plural(pair.fronts,"Blatt","Blätter")}) und leg ihn mit den Rückseiten nach oben wieder ein. Lass die Blätter in der Reihenfolge, wie sie herausgekommen sind.`)));
   else if(pair?.phase==="done"&&pair.flip&&!sel.size)docs.append(el("section",{class:"pair"},el("div",{},el("strong",{textContent:"Rückseiten sind einsortiert"}),"Passen Vorder- und Rückseiten nicht zusammen?"),el("button",{textContent:"Umkehren",onclick:()=>act({op:"pair_flip"})}),el("button",{class:"quiet",textContent:"Passt",onclick:()=>act({op:"pair_end"})})));
+  const cuts=S.scan.running||sel.size?0:S.docs.flatMap(d=>d.pages).filter(p=>S.pages[p].cut).length;
+  if(cuts)docs.append(el("section",{class:"pair"},el("div",{},el("strong",{textContent:cuts===1?"Auf einer Seite ist unten Text angeschnitten":`Auf ${cuts} Seiten ist unten Text angeschnitten`}),"Beidseitig liest der Scanner nicht ganz bis zum Rand. Vollständig wird es mit «In zwei Durchgängen».")));
   if(S.docs.length&&!sel.size&&!wait)docs.append(el("p",{class:"tip",textContent:"Antippen zeigt eine Seite gross. Halte sie gedrückt, um mehrere auszuwählen, oder zieh sie dann an einen anderen Platz. Mit der Schere trennst du Briefe."}));
   S.docs.forEach((d,i)=>{
     const grid=el("div",{class:"grid"});
     d.pages.forEach((pid,n)=>{
       const p=S.pages[pid],on=sel.has(pid);
-      const t=el("button",{class:"thumb","aria-label":`Seite ${n+1}${p.blank?", leer":""}${on?", ausgewählt":""}`},thumb(pid),el("b",{textContent:n+1}),p.blank?el("i",{textContent:"leer"}):null);
+      const t=el("button",{class:"thumb","aria-label":`Seite ${n+1}${p.blank?", leer":""}${on?", ausgewählt":""}`},thumb(pid),el("b",{textContent:n+1}),p.blank?el("i",{class:"low",textContent:"leer"}):p.cut?el("i",{class:"warn",textContent:"angeschnitten"}):null);
       const cell=el("div",{class:"cell"+(p.blank?" blank":"")+(on?" picked":"")+(p.tidy?"":" raw")},el("button",{class:"cut",html:icon("cut"),title:"Hier trennen","aria-label":`Vor Seite ${n+1} trennen`,disabled:d.filing,onclick:()=>act({op:"split",doc:d.id,index:n})}),t);
       cell.dataset.page=pid;cell.dataset.doc=d.id;
       if(d.filing)t.onclick=()=>openBig(pid);
-      else{cell.append(el("button",{class:"mark",html:icon("check"),"aria-label":`Seite ${n+1} auswählen`,"aria-pressed":String(on),onclick:()=>toggle(pid)}));dragger(cell,t,()=>sel.size?toggle(pid):openBig(pid))}
+      else{cell.append(el("button",{class:"mark",html:icon("check"),"aria-label":`Seite ${n+1} auswählen`,"aria-pressed":String(on),onclick:()=>toggle(pid)}));dragger(cell,t,()=>sel.size?toggle(pid):openBig(pid));if(p.blank)cell.append(el("button",{class:"kill",html:icon("trash"),title:"Leere Seite löschen","aria-label":`Leere Seite ${n+1} löschen`,onclick:()=>remove([pid])}))}
       grid.append(cell);
     });
     const all=d.pages.every(p=>sel.has(p));
@@ -415,9 +422,9 @@ function drawName(){
   if(sig!==drawn){
     drawn=sig;
     const input=el("input",{value:d.name,id:"nm",autocomplete:"off",spellcheck:true,enterKeyHint:"done",placeholder:"Datum Absender Dokumentart"});
-    form={id:d.id,input,pics,folder:folderOf(d),chips:el("div",{class:"chips"}),places:el("div",{class:"chips"}),err:el("div",{class:"err",role:"alert"}),go:el("button",{class:"main grow"}),path:el("span"),head:el("strong")};
+    form={id:d.id,input,pics,folder:folderOf(d),chips:el("div",{class:"chips"}),parts:el("div",{class:"chips"}),places:el("div",{class:"chips"}),err:el("div",{class:"err",role:"alert"}),go:el("button",{class:"main grow"}),path:el("span"),head:el("strong")};
     input.oninput=()=>{const at=input.selectionStart,c=input.value.replace(/[\\/:*?"<>|]/g,"-");if(c!==input.value){input.value=c;input.setSelectionRange(at,at)}paintForm();save()};
-    const f=el("form",{autocomplete:"off"},form.head,el("label",{},"Name",el("span",{class:"field"},input,".pdf")),form.chips,
+    const f=el("form",{autocomplete:"off"},form.head,el("label",{},"Name",el("span",{class:"field"},input,".pdf")),form.chips,form.parts,
       el("button",{type:"button",class:"folder",html:icon("folder"),"aria-label":"Ordner wählen",onclick:()=>pickFolder(form.folder)},form.path),form.places,form.err,
       el("div",{class:"row"},el("button",{type:"button",textContent:"Zurück",onclick:()=>{save.now();mode="sort";drawn="";draw()}}),form.go));
     f.onsubmit=e=>{e.preventDefault();submit()};
@@ -425,15 +432,21 @@ function drawName(){
   }
   paintForm();
 }
+const esc_=x=>x.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),find=x=>new RegExp("(^|\\s)"+esc_(x)+"(?=\\s|$)","i");
+const has=(v,x)=>find(x).test(v),without=(v,x)=>v.replace(find(x),"").trimStart();
+const addSender=(v,x)=>{const m=v.match(/^(\d{4}(-\d{2}){0,2}\s*)?(.*)$/);return((m[1]||"").trimEnd()+" "+x+" "+m[3]).trimStart()};
 function paintForm(){
   const d=S.docs.find(x=>x.id===form.id);if(!d)return;
   const n=S.docs.indexOf(d)+1,v=form.input.value;
   form.head.textContent=S.docs.length>1?`Brief ${n} von ${S.docs.length}`:plural(d.pages.length,"Seite","Seiten");
   const reading=d.pages.some(p=>["wait","run"].includes(S.pages[p].ocr)),key=JSON.stringify([d.dates,reading,v.slice(0,10)]);
   if(form.chips.dataset.k!==key){form.chips.dataset.k=key;form.chips.replaceChildren(...d.dates.map(x=>el("button",{type:"button",textContent:x,"aria-pressed":String(v.startsWith(x)),onclick:()=>{form.input.value=(x+" "+form.input.value.replace(/^\d{4}-\d{2}(-\d{2})?\s*/,"")).trimEnd()+" ";form.input.focus();paintForm();save()}})),...(reading?[el("span",{class:"busy",textContent:"Text wird erkannt …"})]:d.dates.length?[]:[el("span",{textContent:"Kein Datum im Text gefunden"})]))}
+  // Absender und Dokumentart zum Antippen. Nochmals antippen nimmt sie wieder heraus.
+  const h=d.hint,parts=h?[h.sender,...h.kinds].filter(Boolean):[],tk=JSON.stringify([parts,v]);
+  if(form.parts.dataset.k!==tk){form.parts.dataset.k=tk;form.parts.hidden=!parts.length;form.parts.replaceChildren(...parts.map((x,i)=>{const on=has(v,x);return el("button",{type:"button",class:"hint",textContent:x,"aria-pressed":String(on),onclick:()=>{form.input.value=on?without(form.input.value,x):i===0&&h.sender?addSender(form.input.value,x):(form.input.value.trimEnd()+" "+x).trimStart()+" ";form.input.focus();paintForm();save()}})}))}
   form.path.textContent=esc(form.folder);
-  const places=[...new Set([S.default_folder,...S.recent])].filter(x=>x!=null&&x!==form.folder).slice(0,5),pk=JSON.stringify(places);
-  if(form.places.dataset.k!==pk){form.places.dataset.k=pk;form.places.hidden=!places.length;form.places.replaceChildren(...places.map(x=>el("button",{type:"button",textContent:x?x.split("/").pop():"OneDrive",title:esc(x),onclick:()=>{form.folder=x;paintForm();save.now()}})))}
+  const good=h?h.folders:[],places=[...new Set([...good,S.default_folder,...S.recent])].filter(x=>x!=null&&x!==form.folder).slice(0,7),pk=JSON.stringify([places,good]);
+  if(form.places.dataset.k!==pk){form.places.dataset.k=pk;form.places.hidden=!places.length;form.places.replaceChildren(...places.map(x=>el("button",{type:"button",textContent:x?x.split("/").pop():"OneDrive",title:esc(x),class:good.includes(x)?"hint":"",onclick:()=>{form.folder=x;paintForm();save.now()}})))}
   const ek=(d.error||"")+(d.suggest||"");
   if(form.err.dataset.k!==ek){form.err.dataset.k=ek;form.err.replaceChildren(...(d.error?[el("span",{textContent:d.error})]:[]),...(d.suggest?[el("button",{type:"button",textContent:`Als «${d.suggest}» ablegen`,onclick:()=>{form.input.value=d.suggest;submit()}})]:[]))}
   form.input.disabled=d.filing;form.go.disabled=d.filing||!v.trim();

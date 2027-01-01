@@ -218,6 +218,17 @@ def whiten(im):
     return im2.convert("L") if gray else im2
 
 
+def cut_off(raw):
+    """Läuft Gedrucktes über die letzte gelesene Zeile hinaus? Dann endet der Scan vor dem Papier."""
+    g = np.asarray(raw.convert("L").crop((int(raw.width * .05), raw.height - 60, int(raw.width * .95), raw.height)), np.int16)
+    light = np.median(g)
+    dark = (g[-4:] < light - 70).all(axis=0)
+    # Ein Buchstabe ist schmal. Ein durchgehender dunkler Streifen wäre ein Papierrand oder Schatten.
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], dark.astype(np.int8), [0]))))
+    strokes = [b - a for a, b in zip(edges[::2], edges[1::2])]
+    return light > 150 and sum(1 <= n <= 40 for n in strokes) >= 8 and dark.mean() < .4
+
+
 def render(raw, geo, dpi, clean=True):
     im = straight(turned(raw, geo["turn"]), geo["angle"])
     x0, y0, x1, y1 = geo["crop"]

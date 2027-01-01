@@ -19,9 +19,14 @@ tmp = tempfile.mkdtemp()
 data, share = os.path.join(tmp, "data"), os.path.join(tmp, "nas")
 os.makedirs(data)
 json.dump({"scanner_url": f"http://127.0.0.1:{SCANPORT}", "nas_host": "127.0.0.1", "nas_share": "privat",
-           "nas_path": "Dokumente", "nas_user": "scan", "nas_password": "geheim", "default_folder": "00 Eingang",
+           "nas_path": "Dokumente", "nas_user": "scan", "nas_password": "geheim", "default_folder": "00 Eingang", "learn_from": "01 Dokumente",
            "ocr_languages": "auto", "straighten": True, "whiten": True, "dpi": "300", "jpeg_quality": 75}, open(os.path.join(data, "options.json"), "w"))
 fake_nas(share, NASPORT)
+for name in ("Steuern/2024-11-14 Stadtwerke Beispiel Rechnung Strom.pdf", "Steuern/2025-11-12 Stadtwerke Beispiel Rechnung Strom.pdf",
+             "Backup/2025-01-01 Stadtwerke Beispiel Rechnung.pdf", "Versicherung/2025-02-02 Andere Firma Police.pdf"):
+    path = os.path.join(share, "Dokumente", "01 Dokumente", name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "wb").close()
 scanner = FakeScanner(SCANPORT)
 H = requests.Session()
 H.trust_env = False
@@ -117,7 +122,31 @@ def two_passes():
     post("api/op", op="discard")
 
 
+def suggestions():
+    """Die Regeln für Vorschläge, ohne Scanner und NAS."""
+    import suggest
+    names = suggest.Names([("V/Kasse", "2024-01-02 KVB Vorsorgeausweis.pdf"), ("V/Kasse", "2025-01-02 KVB Vorsorgeausweis.pdf"),
+                           ("S/Steuern 2025", "2025-06-10 Film Beispielstadt Rechnung.pdf"), ("S/Steuern 2026", "2026-02-01 Kaufhaus Lohnausweis.pdf"),
+                           ("S/Steuern 2025", "2024-06-10 Film Beispielstadt Rechnung.pdf"), ("W/Talweg 5", "2026-01-01 Lüthy Rechnung.pdf"),
+                           ("W/Bergstrasse 9", "2024-01-01 Lüthy Rechnung.pdf"), ("W", "Anna QR Rechnung.pdf")])
+    to = "Frau\nAnna Beispiel\nTalweg 5\n6000 Luzern\nSehr geehrte Frau Beispiel\n"
+    go = lambda t, d="", mem=(): suggest.suggest(names, t, d, mem)  # noqa: E731
+    h = go("LUETHY AG\nwww.luethy.ch\n" + to + "Rechnung\nFreundliche Grüsse\nLüthy AG")
+    ok("Umlaute egal, Adresse entscheidet den Ordner", (h["sender"], h["folders"][0], h["kinds"][0]) == ("Lüthy", "W/Talweg 5", "Rechnung"))
+    fund = "Vorsorgestiftung Film und Ton\nwww.kvb-stiftung.ch\n" + to + "Vorsorgeausweis"
+    ok("«Film» allein ist kein Absender", go("Stiftung Film und Ton\n" + to)["sender"] != "Film")
+    mem = [suggest.learn("2024-01-02 KVB Vorsorgeausweis.pdf", "Mail info@traeger.ch\nCHE-123.456.789 MWST")]
+    h = go("Ihre Kasse\nCHE-123.456.789\n" + to, mem=mem)
+    ok("An der Firmennummer erkannt", (h["sender"], h["folders"]) == ("KVB", ["V/Kasse"]))
+    ok("An der Web-Adresse erkannt", go(fund)["sender"] == "KVB")
+    h = go("Film Beispielstadt\nwww.filmbeispielstadt.ch\n" + to + "Rechnung", "2026-06-01")
+    ok("Jahresordner passt zum Briefdatum", h["folders"][0] == "S/Steuern 2026")
+    ok("Neuer Absender aus dem Briefkopf", go("Velos Muster GmbH\n" + to)["sender"] == "Velos Muster")
+    ok("Nie man selbst", go(to + "Hallo")["sender"] is None and go("")["sender"] is None)
+
+
 def main():
+    suggestions()
     srv = launch("0")
     ok("Ohne Home Assistant kein Zugriff", H.get(U + "api/state").status_code == 403)
     srv.terminate(); srv.wait()
@@ -187,9 +216,12 @@ def main():
         ok("Stapel überlebt einen Absturz", sorted(x["pages"] for x in s["docs"]) == sorted([[c], [a, b]]))
 
         ok("Ordner ohne Systemordner", H.get(U + "api/folders").json()["folders"] == ["00 Eingang", "01 Dokumente"])
-        ok("Unterordner", H.get(U + "api/folders", params={"path": "01 Dokumente"}).json()["folders"] == ["Steuern", "Versicherung"])
+        ok("Unterordner", H.get(U + "api/folders", params={"path": "01 Dokumente"}).json()["folders"] == ["Backup", "Steuern", "Versicherung"])
         ok("Kein Ausbruch aus dem Ordner", H.get(U + "api/folders", params={"path": "../.."}).status_code == 409)
         x, y = (next(q["id"] for q in s["docs"] if q["pages"] == w) for w in ([c], [a, b]))
+        s = until("Vorschlag", lambda s: idle(s) and all(d["hint"] for d in s["docs"]))
+        h = next(d["hint"] for d in s["docs"] if d["id"] == x)
+        ok("Vorschlag aus den Dateinamen: " + str(h), h["sender"] == "Stadtwerke Beispiel" and h["folders"] == ["01 Dokumente/Steuern"])
         ok("Verbotene Zeichen abgelehnt", post("api/file", doc=x, name="a/b", folder="00 Eingang").status_code == 409)
 
         base = os.path.join(share, "Dokumente", "01 Dokumente", "Versicherung")
@@ -252,6 +284,13 @@ def main():
         ok("Papierstau: Seiten bleiben, Hinweis kommt", len(s["pages"]) == 2 and "Papierstau" in (s["scan"]["error"] or ""))
         post("api/op", op="discard")
         ok("Verwerfen räumt auf", not get()["pages"])
+
+        # Unten angeschnittener Text
+        scanner.adf, scanner.jam_after, scanner.queue = "ScannerAdfLoaded", None, [letter(BODY), letter(BODY + [""] * 35 + ["Muster Genossenschaft, Postfach, Telefon 041 000 00 00"])]
+        post("api/scan", source="feeder", duplex=True)
+        s = until("Anschnitt", idle)
+        ok("Angeschnittene Fusszeile erkannt", [s["pages"][x]["cut"] for x in s["docs"][0]["pages"]] == [False, True])
+        post("api/op", op="discard")
 
         # Zwei Durchgänge: Der Stapel kommt umgekehrt und kopfüber wieder in den Einzug.
         two_passes()

@@ -4,7 +4,7 @@
 
 1. Papier einlegen, **Scannen** tippen.
 2. Ordnen: Antippen zeigt eine Seite gross. Gedrückt halten wählt sie aus, danach lassen sich weitere antippen und zusammen drehen, verschieben, löschen oder zu einem neuen Brief machen. Wer beim Halten weiterzieht, verschiebt direkt. Die Schere trennt zwei Briefe. Unter **Mehr** kommen weitere Seiten dazu.
-3. **Benennen**: Namen eintragen, Ordner wählen, **Ablegen**.
+3. **Benennen**: Namen eintragen, Ordner wählen, **Ablegen**. Datum, Absender, Dokumentart und passende Ordner lassen sich antippen, nochmals antippen nimmt sie wieder heraus.
 
 Jede Seite wird automatisch ausgerichtet und zugeschnitten. Passt das einmal nicht, hilft in der Grossansicht das Zuschneiden-Symbol. Das Original bleibt bis zum Ablegen erhalten, «Automatisch» stellt den Vorschlag wieder her.
 
@@ -14,6 +14,7 @@ Ein angefangener Stapel bleibt erhalten, auch wenn Home Assistant neu startet. E
 
 - **Adresse des Scanners**: `https://` und die IP-Adresse. Manche Geräte antworten nur über https. Das selbst signierte Zertifikat des Scanners wird nicht geprüft.
 - **NAS**: Am besten ein eigener Benutzer, der nur den Zielordner beschreiben darf.
+- **Vorschläge lernen aus**: Ein Ordner mit Dateien, die nach dem Muster `2026-03-01 Absender Dokumentart.pdf` benannt sind. Die App liest davon alle sechs Stunden die Namen, nie die Inhalte. Ordner mit «Archiv» oder «Backup» im Namen lässt sie aus. Nach dem Ablegen merkt sie sich zusätzlich Web-Adresse und Firmennummer eines Absenders, aber keinen Brieftext.
 - **Beidseitig scannen**: Der XP-7100 liest beidseitig höchstens 297 mm ab Beginn des Scans. Weil das Papier etwas später beginnt, fehlen unten etwa 2,5 mm. Einseitig ist das nicht so. Ist der untere Rand wichtig, hilft **In zwei Durchgängen**.
 - **In zwei Durchgängen**: Zuerst alle Vorderseiten scannen. Dann den ganzen Stapel mit den Rückseiten nach oben wieder einlegen, ohne die Blätter umzuordnen, und die Rückseiten scannen. Die App rechnet damit, dass das letzte Blatt nun zuoberst liegt. Passt die Zuordnung nicht, hilft **Umkehren**.
 - Nach einer Änderung die App neu starten.

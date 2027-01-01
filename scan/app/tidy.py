@@ -42,4 +42,5 @@ if auto:
         geo = geometry.quarter(geo, turn)
         im = im.rotate(-turn, expand=True)
         save()
-print(json.dumps({"geo": geo, "w": im.width, "h": im.height, "ink": pages.ink(out), "bytes": os.path.getsize(out)}))
+print(json.dumps({"geo": geo, "w": im.width, "h": im.height, "ink": pages.ink(out), "cut": bool(geometry.cut_off(raw)),
+                  "bytes": os.path.getsize(out)}))

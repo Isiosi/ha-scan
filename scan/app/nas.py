@@ -89,6 +89,29 @@ class Nas:
         except SMBOSError as e:
             raise NasError(self._explain(e, "Der Ordner lässt sich nicht öffnen.")) from e
 
+    def names(self, folder, limit=20000):
+        """Alle PDF-Namen unterhalb eines Ordners als (Ordner, Name). Nur Namen, keine Inhalte."""
+        found, todo = [], ["/".join(split_folder(folder))]
+
+        def work(auth):
+            with smbclient.scandir(self._path(*split_folder(here)), **auth) as it:
+                return [(e.name, e.is_dir()) for e in it]
+        while todo and len(found) < limit:
+            here = todo.pop()
+            try:
+                entries = self._run(work)
+            except SMBOSError:
+                continue  # Kein Zugriff oder inzwischen weg
+            for name, is_dir in entries:
+                if name.startswith((".", "#", "@", "$")):
+                    continue
+                if is_dir:
+                    if not re.search(r"backup|archiv|papierkorb", name, re.I):
+                        todo.append(f"{here}/{name}" if here else name)
+                elif name.lower().endswith(".pdf"):
+                    found.append((here, unicodedata.normalize("NFC", name)))
+        return found
+
     def exists(self, folder, name):
         parts = split_folder(folder)
 

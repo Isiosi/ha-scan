@@ -11,6 +11,7 @@ from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
 import geometry
 import pages as pg
+import suggest
 from escl import Scanner, ScannerError
 from nas import NameTaken, Nas, NasError, clean_name, split_folder
 
@@ -26,6 +27,7 @@ INGRESS_IP = "172.30.32.2"  # Nur Home Assistant selbst darf die App ansprechen.
 SESSION = os.path.join(DATA, "session")
 STATE = os.path.join(SESSION, "state.json")
 RECENT = os.path.join(DATA, "recent.json")
+LEARNED = os.path.join(DATA, "learned.json")
 BLANK_INK = 0.0006
 
 with open(os.path.join(DATA, "options.json"), encoding="utf-8") as f:
@@ -35,6 +37,7 @@ QUALITY = int(OPT.get("jpeg_quality") or 75)
 LANGS = OPT.get("ocr_languages") or "auto"
 STRAIGHTEN = bool(OPT.get("straighten", True))
 CLEAN = bool(OPT.get("whiten", True))
+LEARN_FROM = (OPT.get("learn_from") or "").strip("/ ")
 
 scanner = Scanner(OPT.get("scanner_url") or "")
 nas = Nas(OPT.get("nas_host"), OPT.get("nas_share"), OPT.get("nas_path"),
@@ -171,13 +174,14 @@ class Store:
             for pid, p in self.s["pages"].items():
                 blank = p["ink"] < BLANK_INK and p["words"] < 5
                 pages[pid] = {"v": p["v"], "w": p["w"], "h": p["h"], "ocr": p["ocr"], "blank": blank,
-                              "geo": p["geo"], "clean": p["clean"], "tidy": bool(p.get("tidy"))}
+                              "geo": p["geo"], "clean": p["clean"], "tidy": bool(p.get("tidy")),
+                              "cut": bool(p.get("cut"))}
             docs = []
             for d in self.s["docs"]:
                 dates = []
                 for pid in d["pages"]:
                     dates += [x for x in self.s["pages"][pid]["dates"] if x not in dates]
-                docs.append({**d, "dates": dates[:4]})
+                docs.append({**d, "dates": dates[:4], "hint": hints.get(d["id"])})
             pair = self.s["pair"]
             if pair:
                 pair = {"phase": pair["phase"], "fronts": len(pair["fronts"]), "backs": len(pair["backs"]),
@@ -283,7 +287,8 @@ def page_worker():
                 if pid is None:
                     store.cv.wait()
             p = store.s["pages"][pid]
-            p["ocr"], v = "run", p["v"]
+            p["ocr"], v, turn = "run", p["v"], new_id()
+            p["by"] = turn  # Nur wer die Seite zuletzt genommen hat, darf sie zurückgeben.
             job = None if p.get("tidy") else (p["geo"], p["clean"])
 
         def current():
@@ -297,7 +302,7 @@ def page_worker():
                 with store.cv:
                     if current():
                         os.replace(tmp, store.image(pid))
-                        p.update(geo=r["geo"], w=r["w"], h=r["h"], ink=r["ink"], v=v + 1, tidy=True, ocr="wait")
+                        p.update(geo=r["geo"], w=r["w"], h=r["h"], ink=r["ink"], cut=r["cut"], v=v + 1, tidy=True, ocr="wait")
                         store.save()
                 log.info("Seite ausgerichtet: %.1f s, %.2f Grad, %d x %d, %d KB", time.monotonic() - began,
                          r["geo"]["angle"], r["w"], r["h"], r["bytes"] // 1024)
@@ -326,9 +331,94 @@ def page_worker():
                 if not (job and status == "done"):
                     p.update(ocr=status, words=words, dates=pg.best_dates(text))
                     store.save()
-            elif p["ocr"] == "run":
+            elif p["ocr"] == "run" and p["by"] == turn:
                 p["ocr"] = "wait"  # Inzwischen geändert: nochmals von vorne.
                 store.save()
+
+
+# Vorschläge für Absender, Dokumentart und Ordner ------------------------------
+
+class Hints:
+    """Lernt aus den Dateinamen auf dem NAS und rechnet im Hintergrund, damit nichts warten muss."""
+
+    def __init__(self):
+        self.files, self.names, self.version, self.ready = [], suggest.Names([]), 0, {}
+        try:
+            with open(LEARNED, encoding="utf-8") as f:
+                self.learned = json.load(f)
+        except (OSError, ValueError):
+            self.learned = []
+
+    def get(self, did):
+        return self.ready.get(did, (None, None))[1]
+
+    def read_names(self):
+        """Alle paar Stunden neu, denn abgelegt und umbenannt wird auch am Computer."""
+        while LEARN_FROM:
+            try:
+                began, files = time.monotonic(), nas.names(LEARN_FROM)
+                names = suggest.Names(files)
+                with store.cv:
+                    self.files, self.names = files, names
+                    self.version += 1
+                    store.cv.notify_all()
+                log.info("Namen von %d Dateien gelesen: %.1f s", len(files), time.monotonic() - began)
+                time.sleep(6 * 3600)
+            except Exception as e:
+                log.warning("Dateinamen konnten nicht gelesen werden: %s", e)
+                time.sleep(600)
+
+    def text(self, pids):
+        out = []
+        for p in pids:
+            try:
+                with open(store.ocr_base(p, store.s["pages"][p]["v"]) + ".txt", encoding="utf-8", errors="replace") as f:
+                    out.append(f.read())
+            except (OSError, KeyError):
+                pass
+        return "\n".join(out)[:40000]
+
+    def worker(self):
+        while True:
+            with store.cv:
+                job = None
+                while job is None:
+                    for d in store.s["docs"]:
+                        pages = [store.s["pages"][p] for p in d["pages"]]
+                        sig = (self.version, tuple((p, x["v"]) for p, x in zip(d["pages"], pages)))
+                        if all(x["ocr"] in ("done", "failed") for x in pages) and self.ready.get(d["id"], (None,))[0] != sig:
+                            dates = [x for p in pages for x in p["dates"]]
+                            job = d["id"], sig, self.text(d["pages"]), dates[0] if dates else ""
+                            break
+                    else:
+                        store.cv.wait()
+                names = self.names
+            did, sig, text, date = job
+            try:
+                hint = suggest.suggest(names, text, date, self.learned) if text.strip() else None
+            except Exception:
+                log.exception("Kein Vorschlag möglich")
+                hint = None
+            with store.cv:
+                alive = {d["id"] for d in store.s["docs"]}
+                self.ready = {k: v for k, v in self.ready.items() if k in alive}
+                self.ready[did] = (sig, hint)
+                store.cv.notify_all()
+
+    def learn(self, folder, filename, text):
+        """Nach dem Ablegen. Gemerkt werden nur Absender, Web-Adressen und Firmennummern, kein Brieftext."""
+        entry = suggest.learn(filename, text)
+        with store.cv:
+            if entry and entry not in self.learned:
+                self.learned = (self.learned + [entry])[-500:]
+                write_json(LEARNED, self.learned)
+            if LEARN_FROM and (folder + "/").startswith(LEARN_FROM + "/"):
+                self.files = self.files + [(folder, filename)]
+                self.names = suggest.Names(self.files)
+                self.version += 1
+
+
+hints = Hints()
 
 
 # Ablegen -------------------------------------------------------------------
@@ -346,6 +436,10 @@ def file_doc(did):
             parts = [store.ocr_base(p, store.s["pages"][p]["v"]) + ".pdf" for p in pids]
         pg.merge(parts, out)
         nas.store(folder, filename, out)
+        try:
+            hints.learn(folder, filename, hints.text(pids))
+        except Exception:
+            log.exception("Absender nicht gemerkt")
     except NameTaken as e:
         error = str(e)
         try:
@@ -642,6 +736,8 @@ def file():
 if __name__ == "__main__":
     for _ in range(3):  # Ein Kern bleibt frei, und alles läuft mit tiefster Priorität.
         threading.Thread(target=page_worker, daemon=True).start()
+    threading.Thread(target=hints.worker, daemon=True).start()
+    threading.Thread(target=hints.read_names, daemon=True).start()
     from waitress import serve
     log.info("Scan-App bereit")
     serve(app, host="0.0.0.0", port=int(os.environ.get("SCAN_PORT", 8099)), threads=8, ident=None)
