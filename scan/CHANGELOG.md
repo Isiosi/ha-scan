@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.4.1
+
+- Richtige Blattzahl für den Einzug
+
 ## 1.4.0
 
 - Neue Gestaltung für Handy, Tablet und Computer. Auf breiten Bildschirmen steht die Seite gross neben den Briefen, beim Benennen gibt es eine Liste aller Briefe

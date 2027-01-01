@@ -48,6 +48,11 @@ ADF_MESSAGES = {
 }
 
 
+# Fassungsvermögen laut Hersteller. Was der Scanner selbst meldet, stimmt nicht
+# immer: Der XP-7100 sagt 100 Blatt, fasst aber nur 30.
+FEEDER_SHEETS = {"XP-7100": 30}
+
+
 class Scanner:
     def __init__(self, url):
         self.base = url.rstrip("/")
@@ -78,7 +83,7 @@ class Scanner:
         }
 
     def about(self):
-        """Modellname und Fassungsvermögen des Einzugs, wie sie der Scanner selbst nennt."""
+        """Modellname, wie ihn der Scanner nennt, und Fassungsvermögen, falls bekannt."""
         self._capabilities()
         return {"name": self.name, "capacity": self.capacity}
 
@@ -92,8 +97,7 @@ class Scanner:
             name = (root.findtext(f"{{{PWG}}}MakeAndModel") or "").strip()
             name = re.sub(r"\s+Series$", "", name)
             self.name = " ".join(w.title() if w.isalpha() and w.isupper() and len(w) > 3 else w for w in name.split()) or None
-            sheets = root.findtext(f".//{{{SCAN}}}FeederCapacity")
-            self.capacity = int(sheets) if sheets and sheets.isdigit() else None
+            self.capacity = next((n for model, n in FEEDER_SHEETS.items() if model in name), None)
             for part in ("PlatenInputCaps", "AdfSimplexInputCaps", "AdfDuplexInputCaps"):
                 caps = root.find(f".//{{{SCAN}}}{part}")
                 if caps is not None:

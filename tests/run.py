@@ -254,7 +254,7 @@ def main():
         ok("Zuletzt benutzte Ordner gemerkt", s["recent"] == ["00 Eingang", "01 Dokumente/Versicherung"])
 
         about, info = H.get(U + "api/scanner").json(), H.get(U + "api/system").json()
-        ok("Scanner nennt seinen Namen", (about["name"], about["capacity"]) == ("Muster XY-100", 30))
+        ok("Scanner nennt seinen Namen", (about["name"], about["capacity"]) == ("Muster XP-7100", 30))
         ok("Angaben zu Ablage und Gelerntem", info["nas"]["ok"] and info["learned"]["files"] >= 3)
         ok("Nur die eigenen Dateien der Oberfläche", H.get(U + "static/app.js").ok and H.get(U + "static/archivo-LICENSE.txt").status_code == 404)
         ok("Leerer Einzug wird gemeldet", post("api/scan", source="feeder").json().get("error") == "Im Einzug liegt kein Papier.")

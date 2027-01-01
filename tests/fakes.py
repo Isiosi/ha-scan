@@ -83,7 +83,7 @@ class FakeScanner:
         def caps():
             side = "".join(f"<scan:{n}><scan:MaxWidth>2550</scan:MaxWidth><scan:MaxHeight>{h}</scan:MaxHeight></scan:{n}>"
                            for n, h in (("PlatenInputCaps", 3510), ("AdfSimplexInputCaps", 4200), ("AdfDuplexInputCaps", 3510)))
-            return Response(f'<scan:ScannerCapabilities xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03" xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm"><pwg:MakeAndModel>MUSTER XY-100 Series</pwg:MakeAndModel><scan:FeederCapacity>30</scan:FeederCapacity>{side}</scan:ScannerCapabilities>', mimetype="text/xml")
+            return Response(f'<scan:ScannerCapabilities xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03" xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm"><pwg:MakeAndModel>MUSTER XP-7100 Series</pwg:MakeAndModel><scan:FeederCapacity>100</scan:FeederCapacity>{side}</scan:ScannerCapabilities>', mimetype="text/xml")
 
         @app.post("/eSCL/ScanJobs")
         def job():
