@@ -79,6 +79,9 @@ class Store:
             p.setdefault("clean", False)
         for d in self.s["docs"]:
             d["filing"] = False
+        pair = self.s.setdefault("pair", None)
+        if pair and pair["phase"] in ("front", "back"):  # Neustart mitten im Durchgang
+            self.s["pair"] = {**pair, "phase": "wait"} if pair["phase"] == "back" else None
         try:
             with open(RECENT, encoding="utf-8") as f:
                 self.recent = json.load(f)
@@ -88,7 +91,7 @@ class Store:
 
     @staticmethod
     def _empty():
-        return {"docs": [], "pages": {}, "trash": [], "filed": []}
+        return {"docs": [], "pages": {}, "trash": [], "filed": [], "pair": None}
 
     def save(self):
         write_json(STATE, self.s)
@@ -133,6 +136,32 @@ class Store:
         return {"id": new_id(), "pages": list(pages), "name": "", "folder": None,
                 "filing": False, "error": None, "suggest": None}
 
+    # Zwei Durchgänge: erst alle Vorderseiten, dann alle Rückseiten
+    def can_flip(self):
+        """Umkehren geht, solange alle Seiten beider Durchgänge noch in Briefen liegen."""
+        pair, there = self.s["pair"], {p for d in self.s["docs"] if not d["filing"] for p in d["pages"]}
+        return bool(pair and pair["phase"] == "done" and len(pair["backs"]) > 1
+                    and there.issuperset(pair["fronts"] + pair["backs"]))
+
+    def interleave(self):
+        """Setzt jede Rückseite hinter ihre Vorderseite. Der Stapel kam umgekehrt aus dem Einzug."""
+        pair, prev = self.s["pair"], None
+        for front, back in zip(pair["fronts"], reversed(pair["backs"])):
+            src = next((d for d in self.s["docs"] if back in d["pages"]), None)
+            if src is None:
+                continue  # Inzwischen gelöscht, bleibt gelöscht.
+            src["pages"].remove(back)
+            for anchor in (front, prev):
+                dst = next((d for d in self.s["docs"] if anchor in d["pages"]), None)
+                if dst:
+                    dst["pages"].insert(dst["pages"].index(anchor) + 1, back)
+                    break
+            else:
+                next((d for d in self.s["docs"] if d["pages"]), src)["pages"].insert(0, back)
+            prev = back
+        pair["phase"] = "done"
+        self.prune()
+
     def prune(self):
         self.s["docs"] = [d for d in self.s["docs"] if d["pages"]]
 
@@ -149,8 +178,12 @@ class Store:
                 for pid in d["pages"]:
                     dates += [x for x in self.s["pages"][pid]["dates"] if x not in dates]
                 docs.append({**d, "dates": dates[:4]})
+            pair = self.s["pair"]
+            if pair:
+                pair = {"phase": pair["phase"], "fronts": len(pair["fronts"]), "backs": len(pair["backs"]),
+                        "flip": self.can_flip()}
             return {
-                "docs": docs, "pages": pages, "trash": [t["page"] for t in self.s["trash"]],
+                "docs": docs, "pages": pages, "pair": pair, "trash": [t["page"] for t in self.s["trash"]],
                 "filed": self.s["filed"], "scan": dict(self.scan), "recent": self.recent,
                 "default_folder": OPT.get("default_folder") or "",
                 "configured": {"scanner": bool(OPT.get("scanner_url")),
@@ -163,7 +196,7 @@ store = Store()
 
 # Scannen -------------------------------------------------------------------
 
-def run_scan(source, duplex, color):
+def run_scan(source, duplex, color, side=None):
     did = None
     try:
         job = store.job = scanner.start(source, duplex, color, DPI)
@@ -188,6 +221,8 @@ def run_scan(source, duplex, color):
                     store.s["docs"].append(target)
                     did = target["id"]
                 target["pages"].append(pid)
+                if side and store.s["pair"]:
+                    store.s["pair"][side + "s"].append(pid)
                 store.scan["count"] += 1
                 store.save()
         if store.cancel:
@@ -206,8 +241,32 @@ def run_scan(source, duplex, color):
     finally:
         with store.cv:
             store.job = None
+            if side:
+                end_pass(side)
             store.scan.update(running=False, cancelling=False)
-            store.cv.notify_all()
+            store.save()
+
+
+def end_pass(side):
+    """Nach einem der zwei Durchgänge: auf die Rückseiten warten oder einsortieren."""
+    pair, complete = store.s["pair"], not store.cancel and not store.scan["error"]
+    if not pair:
+        return
+    if side == "front":
+        if complete and pair["fronts"]:
+            pair["phase"] = "wait"
+        else:
+            store.s["pair"] = None
+        return
+    fronts, backs = len(pair["fronts"]), len(pair["backs"])
+    if complete and fronts == backs:
+        store.interleave()
+        return
+    pair["phase"] = "wait"
+    if complete:
+        # Ein Blatt fehlt oder klebte fest. Dann lässt sich nicht sagen, was zusammengehört.
+        store.scan["error"] = (f"Vorderseiten: {fronts}, Rückseiten: {backs}. Das geht nicht auf, darum liegen die "
+                               "Rückseiten in einem eigenen Brief. Scanne sie nochmals oder ordne sie von Hand.")
 
 
 # Seiten herrichten und Text erkennen ----------------------------------------
@@ -366,24 +425,43 @@ def scanner_status():
     return jsonify(scanner.status())
 
 
+def trash(pid, d):
+    store.s["trash"].append({"page": pid, "doc": d["id"], "index": d["pages"].index(pid),
+                             "place": store.s["docs"].index(d)})
+    d["pages"].remove(pid)
+
+
 @app.post("/api/scan")
 def scan():
     b = request.get_json()
     source = b.get("source")
-    if source not in ("feeder", "platen"):
+    side = b.get("side")  # front oder back: einer von zwei einseitigen Durchgängen
+    if source not in ("feeder", "platen") or side not in (None, "front", "back") or (side and source != "feeder"):
         abort(400)
     if source == "feeder" and scanner.status()["adf"] == "ScannerAdfEmpty":
         raise UserError("Im Einzug liegt kein Papier.")
     with store.cv:
         if store.scan["running"]:
             raise UserError("Es läuft schon ein Scan.")
-        if not store.s["docs"]:
-            clear()
+        pair = store.s["pair"]
+        if side == "back":
+            if not pair or pair["phase"] != "wait":
+                raise UserError("Zuerst braucht es die Vorderseiten.")
+            for pid in pair["backs"]:  # Ein früherer Versuch kommt in den Papierkorb.
+                d = next((d for d in store.s["docs"] if pid in d["pages"]), None)
+                if d:
+                    trash(pid, d)
+            store.prune()
+            pair.update(phase="back", backs=[])
+        else:
+            if not store.s["docs"]:
+                clear()
+            store.s["pair"] = {"phase": "front", "fronts": [], "backs": []} if side else None
         store.cancel = False
         store.scan.update(running=True, cancelling=False, count=0, error=None, notice=None)
         store.save()
     threading.Thread(target=run_scan, daemon=True,
-                     args=(source, bool(b.get("duplex")), bool(b.get("color", True)))).start()
+                     args=(source, bool(b.get("duplex")) and not side, bool(b.get("color", True)), side)).start()
     return state()
 
 
@@ -472,10 +550,7 @@ def op():
             d["pages"] = []
         elif kind == "delete":
             for pid in b["pages"]:
-                d = store.doc_of(pid)
-                s["trash"].append({"page": pid, "doc": d["id"], "index": d["pages"].index(pid),
-                                   "place": s["docs"].index(d)})
-                d["pages"].remove(pid)
+                trash(pid, store.doc_of(pid))
         elif kind == "restore":
             back = [t for t in s["trash"] if t["page"] in b["pages"]]
             if not back:
@@ -521,6 +596,17 @@ def op():
             if "folder" in b:
                 d["folder"] = "/".join(split_folder(b["folder"]))
             d.update(error=None, suggest=None)
+        elif kind == "pair_flip":
+            if not store.can_flip():
+                raise UserError("Das geht nicht mehr, weil schon Seiten gelöscht oder abgelegt sind.")
+            backs = s["pair"]["backs"]
+            swap = dict(zip(backs, reversed(backs)))
+            for d in s["docs"]:
+                d["pages"] = [swap.get(p, p) for p in d["pages"]]
+            backs.reverse()
+        elif kind == "pair_end":
+            if s["pair"] and s["pair"]["phase"] in ("wait", "done"):
+                s["pair"] = None
         elif kind == "discard":
             if store.scan["running"] or any(d["filing"] for d in s["docs"]):
                 raise UserError("Bitte warte, bis die laufende Arbeit fertig ist.")

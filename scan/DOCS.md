@@ -14,7 +14,8 @@ Ein angefangener Stapel bleibt erhalten, auch wenn Home Assistant neu startet. E
 
 - **Adresse des Scanners**: `https://` und die IP-Adresse. Manche Geräte antworten nur über https. Das selbst signierte Zertifikat des Scanners wird nicht geprüft.
 - **NAS**: Am besten ein eigener Benutzer, der nur den Zielordner beschreiben darf.
-- **Beidseitig scannen**: Der XP-7100 liest beidseitig höchstens 297 mm ab Beginn des Scans. Weil das Papier etwas später beginnt, fehlen unten etwa 2,5 mm. Einseitig ist das nicht so.
+- **Beidseitig scannen**: Der XP-7100 liest beidseitig höchstens 297 mm ab Beginn des Scans. Weil das Papier etwas später beginnt, fehlen unten etwa 2,5 mm. Einseitig ist das nicht so. Ist der untere Rand wichtig, hilft **In zwei Durchgängen**.
+- **In zwei Durchgängen**: Zuerst alle Vorderseiten scannen. Dann den ganzen Stapel mit den Rückseiten nach oben wieder einlegen, ohne die Blätter umzuordnen, und die Rückseiten scannen. Die App rechnet damit, dass das letzte Blatt nun zuoberst liegt. Passt die Zuordnung nicht, hilft **Umkehren**.
 - Nach einer Änderung die App neu starten.
 
 ## Wenn etwas nicht geht

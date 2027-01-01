@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.2.0
+
+- Beidseitig in zwei Durchgängen: erst alle Vorderseiten, dann alle Rückseiten. Die App sortiert sie ineinander, und unten fehlt kein Rand mehr
+- Geht die Anzahl nicht auf, bleiben die Rückseiten in einem eigenen Brief, statt falsch einsortiert zu werden
+
 ## 1.1.0
 
 - Seiten werden automatisch geradegerückt und auf das Papier zugeschnitten, auch Belege und Karten, die kleiner als A4 sind

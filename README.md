@@ -7,6 +7,7 @@ Eine App für Home Assistant, die Briefe über einen Netzwerkscanner mit eSCL (A
 - Seiten verschieben, drehen, löschen und einen Stapel in mehrere Briefe trennen
 - Das Dokument beim Benennen gross lesen, Datum aus dem Text übernehmen
 - Automatisch geradegerückt, zugeschnitten und aufgehellt, von Hand korrigierbar
+- Beidseitig automatisch oder in zwei Durchgängen, dann sortiert die App die Rückseiten ein
 - Mehrere Seiten auswählen und gemeinsam bearbeiten
 - Texterkennung mit Tesseract, auf dem Kopf stehende Seiten werden gedreht
 - Ablage per SMB. Es wird nie eine Datei überschrieben, und die Scans werden erst gelöscht, wenn die Kopie auf dem NAS geprüft ist

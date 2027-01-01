@@ -12,7 +12,7 @@ import requests
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(HERE, "..", "scan", "app")
 sys.path[:0] = [HERE, APP]
-from fakes import FakeScanner, fake_nas, letter, receipt  # noqa: E402
+from fakes import BODY, FakeScanner, fake_nas, letter, receipt  # noqa: E402
 
 NASPORT, SCANPORT, PORT = 445, 9101, 9100
 tmp = tempfile.mkdtemp()
@@ -65,12 +65,56 @@ def ok(text, cond):
 
 
 ok.bad = 0
-idle = lambda s: not s["scan"]["running"] and all(p["ocr"] in ("done", "failed") for p in s["pages"].values())  # noqa: E731
+idle = lambda s: not s["scan"]["running"] and all(p["ocr"] in ("done", "failed") for k, p in s["pages"].items() if k not in s["trash"])  # noqa: E731
 
 
 def text_of(path):
     out = subprocess.run(["pdftotext", "-layout", path, "-"], capture_output=True, text=True).stdout
     return re.sub(" +", " ", out)
+
+
+def two_passes():
+    fronts = [letter([f"Vorderseite Blatt {n}"] + BODY) for n in "ABC"]
+    backs = [letter([f"Rückseite Blatt {n}"] + BODY, upside_down=True) for n in "CBA"]
+
+    def go(side, queue, jam=None):
+        scanner.adf, scanner.queue, scanner.jam_after = "ScannerAdfLoaded", queue, jam
+        r = post("api/scan", source="feeder", duplex=True, color=True, side=side)
+        return until(side, lambda s: not s["scan"]["running"]) if r.ok else r
+
+    ok("Rückseiten ohne Vorderseiten abgelehnt", go("back", backs).status_code == 409)
+    s = go("front", fronts)
+    ok("Einseitig verlangt, trotz Beidseitig", "<scan:Duplex>false" in scanner.requests[-1] and "<pwg:Height>3600<" in scanner.requests[-1])
+    F = s["docs"][0]["pages"]
+    ok("Wartet auf die Rückseiten", s["pair"]["phase"] == "wait" and s["pair"]["fronts"] == 3)
+    s = go("back", backs[:2])
+    ok("Ein Blatt zu wenig: nichts vermischt", [len(d["pages"]) for d in s["docs"]] == [3, 2] and "geht nicht auf" in s["scan"]["error"])
+    s = go("back", backs, jam=1)
+    ok("Papierstau: nochmals möglich", s["pair"]["phase"] == "wait" and s["docs"][0]["pages"] == F and "Papierstau" in s["scan"]["error"])
+    post("api/op", op="split", doc=s["docs"][0]["id"], index=2)
+    s = go("back", backs)
+    got = [d["pages"] for d in s["docs"]]
+    ok("Einsortiert, auch in schon getrennte Briefe", [len(x) for x in got] == [4, 2] and [got[0][0], got[0][2], got[1][0]] == F)
+    s = post("api/op", op="pair_flip").json()
+    flipped = [d["pages"] for d in s["docs"]]
+    ok("Umkehren vertauscht die Rückseiten", flipped == [[F[0], got[1][1], F[1], got[0][3]], [F[2], got[0][1]]])
+    post("api/op", op="pair_flip")
+    s = until("fertig", idle)
+    ok("Zurückgekehrt", [d["pages"] for d in s["docs"]] == got)
+    post("api/op", op="merge", doc=s["docs"][1]["id"])
+    post("api/file", doc=s["docs"][0]["id"], name="Zwei Durchgänge", folder="00 Eingang")
+    until("abgelegt", lambda s: not s["docs"] or s["docs"][0]["error"])
+    txt = text_of(os.path.join(share, "Dokumente", "00 Eingang", "Zwei Durchgänge.pdf"))
+    order = re.findall(r"(Vorder|Rück)seite Blatt (\w)", txt)
+    ok("Reihenfolge im PDF: " + str(order), order == [(x, n) for n in "ABC" for x in ("Vorder", "Rück")])
+    post("api/op", op="discard")
+    s = go("front", fronts, jam=1)
+    ok("Stau bei den Vorderseiten beendet den Ablauf", s["pair"] is None and len(s["pages"]) == 1)
+    post("api/op", op="discard")
+    go("front", fronts)
+    s = post("api/op", op="pair_end").json()
+    ok("Ohne Rückseiten weiter", s["pair"] is None and len(s["docs"][0]["pages"]) == 3)
+    post("api/op", op="discard")
 
 
 def main():
@@ -208,6 +252,9 @@ def main():
         ok("Papierstau: Seiten bleiben, Hinweis kommt", len(s["pages"]) == 2 and "Papierstau" in (s["scan"]["error"] or ""))
         post("api/op", op="discard")
         ok("Verwerfen räumt auf", not get()["pages"])
+
+        # Zwei Durchgänge: Der Stapel kommt umgekehrt und kopfüber wieder in den Einzug.
+        two_passes()
     finally:
         srv.terminate()
     print("Fehler:", ok.bad)
