@@ -9,6 +9,7 @@ const ICON={
  tone:'<path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 3v18M12 7.500h7.500M12 12h9M12 16.500h7.500"/>',power:'<path d="M12 3v8M6.500 6.500a8 8 0 1 0 11 0"/>',sheet:'<path d="M7 11V3h10v8M4 11h16v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2ZM8 15.500h8"/>',
  scan:'<path d="M4 13h16v6H4ZM5 13 19 5M8 16h5"/>',inbox:'<path d="M4 13 6 5h12l2 8v6H4ZM4 13h5l1.500 2.500h3L15 13h5"/>',
  newfolder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM12 10.500v5M9.500 13h5"/>',down:'<path d="m9 6 6 6-6 6"/>',zoom:'<path d="M10.500 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13ZM15.500 15.500 21 21M8 10.500h5M10.500 8v5"/>',
+ undo:'<path d="M8 4 3.500 8.500 8 13M4 8.500h10a5.500 5.500 0 0 1 0 11h-4"/>',sort:'<path d="M7 4v16M3.500 16.500 7 20l3.500-3.500M14 6h3M14 11h5M14 16h7"/>',
  file:'<path d="M6 3h8l4 4v14H6ZM14 3v4h4"/>',trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>'};
 const icon=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
 const $=(s,r=document)=>r.querySelector(s);
@@ -245,7 +246,7 @@ async function remove(pages){
   note(pages.length===1?"Seite gelöscht.":`${pages.length} Seiten gelöscht.`,{label:"Zurückholen",run:()=>act({op:"restore",pages})});return true;
 }
 function drawSort(){
-  const sig="sort"+JSON.stringify([SPLIT.matches,S.docs.map(d=>[d.id,d.pages,d.name,d.filing,d.error,d.hint?.known&&d.hint.sender]),Object.entries(S.pages).map(([k,p])=>[k,p.v,p.blank,p.tidy,p.cut]),S.trash,S.scan,S.pair,[...sel]]);
+  const sig="sort"+JSON.stringify([SPLIT.matches,S.docs.map(d=>[d.id,d.pages,d.name,d.filing,d.error,d.hint?.known&&d.hint.sender]),Object.entries(S.pages).map(([k,p])=>[k,p.v,p.blank,p.tidy,p.cut]),S.trash,S.scan,S.pair,S.undo,S.misplaced,[...sel]]);
   if(sig===drawn)return;drawn=sig;
   const docs=el("div",{class:"docs"+(sel.size?" picking":"")});
   const pair=S.pair,wait=pair?.phase==="wait"&&!S.scan.running;
@@ -254,6 +255,9 @@ function drawSort(){
   const cuts=S.scan.running||sel.size?0:S.docs.flatMap(d=>d.pages).filter(p=>S.pages[p].cut).length;
   if(cuts)docs.append(el("section",{class:"pair warn"},el("div",{},el("strong",{textContent:cuts===1?"Auf einer Seite ist unten Text angeschnitten":`Auf ${cuts} Seiten ist unten Text angeschnitten`}),"Beidseitig liest der Scanner unten nicht ganz bis zum Rand. Vollständig geht es in zwei Durchgängen, zu finden unter «Weitere Optionen».")));
   if(S.docs.length&&!sel.size&&!wait&&mem("tip","1")==="1")docs.append(el("p",{class:"tip"},el("span",{textContent:SPLIT.matches?"Ein Klick zeigt die Seite rechts gross, Ziehen verschiebt sie. Mit dem Häkchen wählst du mehrere aus, mit der Schere trennst du Briefe.":"Antippen zeigt eine Seite gross. Halte sie gedrückt, um mehrere auszuwählen, oder zieh sie dann an einen anderen Platz. Mit der Schere trennst du Briefe."}),el("button",{class:"quiet",textContent:"Verstanden",onclick:()=>{keep("tip","0");drawn="";draw()}})));
+  if(!sel.size&&!S.scan.running&&!wait&&(S.undo||S.misplaced.all))docs.append(el("div",{class:"tidy"},
+    S.undo?el("button",{html:icon("undo"),onclick:undo},el("span",{textContent:"Rückgängig"})):null,
+    S.misplaced.all?el("button",{html:icon("sort"),onclick:asScanned},el("span",{textContent:inInbox()?"Wie im Original":"Wie eingescannt"})):null));
   S.docs.forEach((d,i)=>{
     const grid=el("div",{class:"grid"});
     d.pages.forEach((pid,n)=>{
@@ -297,6 +301,19 @@ function drawSort(){
 }
 $("#pickEnd").onclick=()=>{sel.clear();draw()};
 $("#pickAll").onclick=()=>{S.docs.filter(d=>!d.filing).forEach(d=>d.pages.forEach(p=>sel.add(p)));draw()};
+const undo=()=>act({op:"undo"});
+/* Zurück zur Reihenfolge, in der die Seiten ankamen */
+function asScanned(){
+  const go=async whole=>{if(await act({op:"sort",whole}))note(inInbox()?"Die Seiten liegen wieder wie im Original.":"Die Seiten liegen wieder wie eingescannt.",{label:"Rückgängig",run:undo})};
+  if(!S.misplaced.pages&&!S.docs.some(d=>d.name))return go(true);
+  const d=el("dialog",{},el("header",{},el("h2",{textContent:inInbox()?"Wie im Original":"Wie eingescannt"}),el("button",{class:"quiet",textContent:"Abbrechen",onclick:()=>d.close()})));
+  const pick=(t,s,whole)=>el("button",{onclick:()=>{d.close();go(whole)}},el("b",{textContent:t}),el("small",{textContent:s}));
+  d.append(el("div",{class:"pickdoc"},
+    pick(inInbox()?"Jedes PDF wie am Anfang":"Alles zurück in einen Stapel",inInbox()?"Trennungen und Verbindungen fallen weg.":"Trennungen zwischen Briefen fallen weg. Danach kannst du neu trennen.",true),
+    S.docs.length>1&&S.misplaced.pages?pick("Briefe behalten, nur sortieren","Jede Seite bleibt in ihrem Brief.",false):null),
+    S.trash.length?el("p",{class:"tip",textContent:"Gelöschte Seiten bleiben gelöscht. Holst du eine zurück, kommt sie an ihren alten Platz."}):null);
+  document.body.append(d);d.onclose=()=>d.remove();d.showModal();
+}
 function moveTo(){
   const d=el("dialog",{},el("header",{},el("h2",{textContent:sel.size===1?"Seite verschieben":`${sel.size} Seiten verschieben`}),el("button",{class:"quiet",textContent:"Abbrechen",onclick:()=>d.close()})));
   const go=async body=>{d.close();if(await withSel(body)){sel.clear();draw()}};
@@ -414,6 +431,7 @@ function paintLook(scroll){
   if(box.dataset.v!==look+p.v+p.tidy+p.orig){box.dataset.v=look+p.v+p.tidy+p.orig;putViewer($(".pane",box),[look])}
 }
 document.addEventListener("keydown",e=>{
+  if(S?.undo&&mode==="sort"&&!onStart()&&!document.querySelector("dialog[open]")&&(e.metaKey||e.ctrlKey)&&!e.shiftKey&&e.key.toLowerCase()==="z"){e.preventDefault();undo();return}
   if(!S||mode!=="sort"||onStart()||document.querySelector("dialog[open]")||/^(INPUT|TEXTAREA)$/.test(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey)return;
   const all=allPages(),at=all.indexOf(look),k=e.key;
   if(k==="Escape"&&sel.size){sel.clear();draw()}

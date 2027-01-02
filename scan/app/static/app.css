@@ -186,6 +186,7 @@ button.link{border:0;background:none;padding:0;min-height:0;color:var(--accent);
 .cell.picked .thumb{outline:3px solid var(--accent);outline-offset:-1px}
 .cell.raw .thumb img{opacity:.55}
 .pair{background:var(--tint);border-radius:12px;padding:14px 18px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}.pair div{flex:1 1 240px}.pair strong{display:block}
+.tidy{display:flex;flex-wrap:wrap;gap:8px}.tidy button{display:flex;align-items:center;gap:8px;padding:8px 14px 8px 11px;min-height:42px}.tidy svg{width:19px;height:19px}
 .pair.warn{background:var(--warnbg)}
 .tip{display:flex;align-items:center;gap:8px;color:var(--soft);font-size:15px;margin:0}.tip span{flex:1}
 .trash{display:flex;gap:10px;overflow:auto;padding:8px 0 4px}.trash .thumb{width:64px;flex:none}
@@ -261,7 +262,7 @@ dialog>header,dialog>footer{display:flex;align-items:center;gap:6px;padding:10px
 dialog>header{border-bottom:1px solid var(--line)}dialog>footer{border-top:1px solid var(--line)}
 dialog h2{font-size:18px;flex:1;overflow-wrap:anywhere}
 .setup{padding:20px;display:grid;gap:20px;overflow:auto}.setup>.main{min-height:54px}
-.pickdoc{display:grid;gap:8px;padding:16px 20px 20px}.pickdoc button{text-align:left}
+.pickdoc{display:grid;gap:8px;padding:16px 20px 20px}.pickdoc button{text-align:left}.pickdoc button b{display:block}.pickdoc button small{display:block;color:var(--soft);font-size:14px;margin-top:2px}.pickdoc+.tip{padding:0 20px 20px}
 .newf{padding:12px 20px;border:0;border-bottom:1px solid var(--line);background:var(--tint);gap:6px;overflow:visible}.newf label{font-weight:600}
 .newf input{flex:1;min-width:0;border:1px solid var(--soft);border-radius:var(--r);background:var(--card);padding:10px 12px;font-size:17px}.newf .err{margin:0}.newf .err:empty{display:none}.newf .row,.newf .row .main{margin:0;min-height:46px}
 #folders>footer{padding:10px 14px}#fNew{display:flex;align-items:center;gap:8px}

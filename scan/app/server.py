@@ -132,7 +132,7 @@ class Store:
 
     @staticmethod
     def _empty():
-        return {"docs": [], "pages": {}, "trash": [], "filed": [], "pair": None, "sources": {}, "loading": []}
+        return {"docs": [], "pages": {}, "trash": [], "filed": [], "pair": None, "sources": {}, "loading": [], "undo": []}
 
     def save(self):
         write_json(self.state_file, self.s)
@@ -210,8 +210,64 @@ class Store:
             else:
                 next((d for d in self.s["docs"] if d["pages"]), src)["pages"].insert(0, back)
             prev = back
+        # Auch die gemerkte Reihenfolge wird Blatt für Blatt, als wäre beidseitig gescannt worden.
+        pages, behind = self.s["pages"], dict(zip(pair["fronts"], reversed(pair["backs"])))
+        behind = {f: b for f, b in behind.items() if f in pages and b in pages}
+        order, paired = [], set(behind.values())
+        for p in pages:
+            if p in paired:
+                continue
+            order.append(p)
+            if p in behind:
+                pages[behind[p]]["run"] = pages[p].get("run")
+                order.append(behind[p])
+        self.s["pages"] = {p: pages[p] for p in order}
         pair["phase"] = "done"
         self.prune()
+
+    # Reihenfolge: self.s["pages"] behält immer die, in der die Seiten ankamen.
+    def arranged(self, whole):
+        """Die Briefe, wie sie eingescannt wurden. whole hebt auch alle Trennungen auf, sonst bleiben die Briefe bestehen."""
+        place = {p: i for i, p in enumerate(self.s["pages"])}
+        free = [d for d in self.s["docs"] if not d["filing"]]
+        if not whole:
+            return sorted(((d, sorted(d["pages"], key=place.get)) for d in free), key=lambda x: place[x[1][0]])
+        groups = {}
+        for p in sorted((p for d in free for p in d["pages"]), key=place.get):
+            x = self.s["pages"][p]
+            groups.setdefault(x.get("src") or x.get("run"), []).append(p)
+        return [(next((d for d in free if set(d["pages"]) == set(g)), None), g) for g in groups.values()]
+
+    def misplaced(self, whole):
+        return [d["pages"] for d in self.s["docs"] if not d["filing"]] != [g for _, g in self.arranged(whole)]
+
+    def arrange(self, whole):
+        busy, new = [d for d in self.s["docs"] if d["filing"]], []
+        for d, group in self.arranged(whole):
+            if d is None:
+                d = self.new_doc()
+                src = self.s["sources"].get(self.s["pages"][group[0]].get("src"))
+                if src:
+                    d.update(source=self.s["pages"][group[0]]["src"], original=src["name"])
+            d["pages"] = group
+            new.append(d)
+        self.s["docs"] = busy + new
+        for t in self.s["trash"]:  # Gelöschtes bleibt gelöscht, findet beim Zurückholen aber seinen alten Platz.
+            x = self.s["pages"][t["page"]]
+            home = next((d for d in new if whole and any((self.s["pages"][p].get("src") or self.s["pages"][p].get("run"))
+                                                         == (x.get("src") or x.get("run")) for p in d["pages"])), None)
+            t.update(index=None, **({"doc": home["id"]} if home else {}))
+
+    def layout(self):
+        return {"docs": [{**d, "pages": list(d["pages"])} for d in self.s["docs"]], "trash": [dict(t) for t in self.s["trash"]]}
+
+    def fits(self, old):
+        """Ein früherer Stand passt nur, solange dieselben Seiten da sind."""
+        return {p for d in old["docs"] for p in d["pages"]} | {t["page"] for t in old["trash"]} == set(self.s["pages"])
+
+    def can_undo(self):
+        undo = self.s["undo"]
+        return bool(undo) and not any(d["filing"] for d in self.s["docs"]) and self.fits(undo[-1])
 
     def untouched(self, d):
         """Ein PDF aus dem Eingang, an dem nichts geändert wurde. Es wird nur verschoben, nie neu geschrieben."""
@@ -250,7 +306,8 @@ class Store:
                 pair = {"phase": pair["phase"], "fronts": len(pair["fronts"]), "backs": len(pair["backs"]),
                         "flip": self.can_flip()}
             return {
-                "docs": docs, "pages": pages, "pair": pair, "trash": [t["page"] for t in self.s["trash"]],
+                "docs": docs, "pages": pages, "pair": pair, "undo": self.can_undo(),
+                "misplaced": {"pages": self.misplaced(False), "all": self.misplaced(True)}, "trash": [t["page"] for t in self.s["trash"]],
                 "filed": self.s["filed"], "history": shared["history"][:12], "scan": dict(self.scan), "recent": shared["recent"], "loading": self.s["loading"], "failed": self.failed,
                 "done": shared["done"] if self.dir == SESSIONS["inbox"] else [],
                 "default_folder": OPT.get("default_folder") or "",
@@ -283,7 +340,7 @@ def spawn(target, *args):
 # Scannen -------------------------------------------------------------------
 
 def run_scan(source, duplex, color, side=None):
-    did = None
+    did, run = None, new_id()
     try:
         job = store.job = scanner.start(source, duplex, color, DPI)
         if store.cancel:
@@ -299,7 +356,7 @@ def run_scan(source, duplex, color, side=None):
             log.info("Seite: %d x %d, %d KB", w, h, len(jpeg) // 1024)
             with store.cv:
                 store.s["pages"][pid] = {"v": 0, "w": w, "h": h, "ink": share, "ocr": "wait",
-                                         "words": 0, "dates": [], "geo": None, "clean": CLEAN}
+                                         "words": 0, "dates": [], "geo": None, "clean": CLEAN, "run": run}
                 # Der Brief kann während des Scans geteilt oder verschoben worden sein.
                 target = next((d for d in store.s["docs"] if d["id"] == did and not d["filing"]), None)
                 if target is None:
@@ -935,6 +992,7 @@ def op():
     kind = b.get("op")
     with store.cv:
         s = store.s
+        before = store.layout() if kind in ("move", "extract", "split", "merge", "delete", "restore", "sort") else None
         if kind == "move":
             # index zählt ohne die verschobenen Seiten; fehlt er, kommen sie ans Ende.
             moving = list(dict.fromkeys(b["pages"]))
@@ -982,7 +1040,20 @@ def op():
                     if not any(x["id"] == t["doc"] for x in s["docs"]):
                         d["id"] = t["doc"]
                     s["docs"].insert(t.get("place", len(s["docs"])), d)
-                d["pages"].insert(min(t["index"], len(d["pages"])), t["page"])
+                at = t["index"]
+                if at is None:
+                    place = {p: i for i, p in enumerate(s["pages"])}
+                    at = next((i for i, p in enumerate(d["pages"]) if place[p] > place[t["page"]]), len(d["pages"]))
+                d["pages"].insert(min(at, len(d["pages"])), t["page"])
+        elif kind == "sort":
+            store.arrange(bool(b.get("whole")))
+        elif kind == "undo":
+            if not store.can_undo():
+                raise UserError("Das lässt sich nicht mehr rückgängig machen.")
+            old, now = s["undo"].pop(), {d["id"]: d for d in s["docs"]}
+            # Nur die Anordnung geht zurück. Ein inzwischen eingetippter Name bleibt.
+            s["docs"] = [{**d, **now.get(d["id"], {}), "pages": d["pages"]} for d in old["docs"]]
+            s["trash"] = old["trash"]
         elif kind == "rotate":
             turn = int(b["degrees"]) % 360
             if turn not in (90, 180, 270):
@@ -1068,6 +1139,7 @@ def op():
             for d in s["docs"]:
                 d["pages"] = [swap.get(p, p) for p in d["pages"]]
             backs.reverse()
+            s["pages"] = {swap.get(p, p): s["pages"][swap.get(p, p)] for p in s["pages"]}
         elif kind == "pair_end":
             if s["pair"] and s["pair"]["phase"] in ("wait", "done"):
                 s["pair"] = None
@@ -1078,6 +1150,8 @@ def op():
         else:
             abort(400)
         store.prune()
+        if before and before != store.layout():
+            s["undo"] = [x for x in s["undo"] if store.fits(x)][-29:] + [before]
         if idle() and not store.s["trash"]:
             clear(keep_filed=True)
         store.save()

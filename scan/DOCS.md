@@ -3,7 +3,7 @@
 ## Ablauf
 
 1. Papier einlegen, **Scannen** tippen.
-2. Ordnen: Antippen zeigt eine Seite gross. Gedrückt halten wählt sie aus, danach lassen sich weitere antippen und zusammen drehen, verschieben, löschen oder zu einem neuen Brief machen. Wer beim Halten weiterzieht, verschiebt direkt. Die Schere trennt zwei Briefe. Mit **Weitere Seiten** kommen weitere Seiten dazu.
+2. Ordnen: Antippen zeigt eine Seite gross. Gedrückt halten wählt sie aus, danach lassen sich weitere antippen und zusammen drehen, verschieben, löschen oder zu einem neuen Brief machen. Wer beim Halten weiterzieht, verschiebt direkt. Die Schere trennt zwei Briefe. **Rückgängig** nimmt den letzten Schritt zurück, **Wie eingescannt** stellt die Reihenfolge aus dem Scanner wieder her. Mit **Weitere Seiten** kommen weitere Seiten dazu.
 3. **Benennen**: Namen eintragen, Ordner wählen, **Ablegen**. Datum, Absender, Dokumentart und passende Ordner lassen sich antippen, nochmals antippen nimmt sie wieder heraus. In der Ordnerwahl lässt sich auch ein neuer Ordner anlegen. Auch Wörter im Brief lassen sich antippen: Ein Tipp nimmt ein Wort, gedrückt halten die Zeile, ziehen einen ganzen Satz. Nochmals antippen nimmt es wieder heraus.
 
 Jede Seite wird automatisch ausgerichtet und zugeschnitten. Passt das einmal nicht, hilft in der Grossansicht das Zuschneiden-Symbol. Das Original bleibt bis zum Ablegen erhalten, «Automatisch» stellt den Vorschlag wieder her.

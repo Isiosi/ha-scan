@@ -80,6 +80,47 @@ def text_of(path):
     return re.sub(" +", " ", out)
 
 
+def the_order():
+    """Zurück zur Reihenfolge, in der die Seiten aus dem Scanner kamen."""
+    op = lambda **b: H.post(U + "api/op", json=b)  # noqa: E731
+    docs = lambda s: [d["pages"] for d in s["docs"]]  # noqa: E731
+    scanner.adf, scanner.jam_after = "ScannerAdfLoaded", None
+    scanner.queue = [letter([f"Seite {n}"] + BODY) for n in range(6)]
+    H.post(U + "api/scan", json={"source": "feeder", "duplex": False})
+    s = until("sechs Seiten", lambda s: idle(s) and len(s["pages"]) == 6)
+    a = docs(s)[0]
+    ok("Frisch gescannt: nichts zurückzustellen", not s["undo"] and not s["misplaced"]["all"])
+    op(op="split", doc=s["docs"][0]["id"], index=3)
+    s = get()
+    one, two = (d["id"] for d in s["docs"])
+    op(op="move", pages=[a[5]], doc=one, index=0)
+    op(op="move", pages=[a[0]], doc=two)
+    op(op="delete", pages=[a[2]])
+    s = get()
+    ok("Chaos gemacht", docs(s) == [[a[5], a[1]], [a[3], a[4], a[0]]] and s["misplaced"] == {"pages": True, "all": True})
+    s = op(op="sort", whole=False).json()
+    ok("Briefe behalten, Seiten sortiert", docs(s) == [[a[0], a[3], a[4]], [a[1], a[5]]] and not s["misplaced"]["pages"])
+    s = op(op="undo").json()
+    ok("Rückgängig", docs(s) == [[a[5], a[1]], [a[3], a[4], a[0]]])
+    s = op(op="sort", whole=True).json()
+    ok("Ein Stapel wie eingescannt", docs(s) == [[a[0], a[1], a[3], a[4], a[5]]])
+    s = op(op="restore", pages=[a[2]]).json()
+    ok("Gelöschtes kommt an seinen alten Platz", docs(s) == [a] and not s["misplaced"]["all"])
+    for _ in range(6):
+        s = op(op="undo").json()
+    ok("Alles bis zum Anfang rückgängig", docs(s) == [a] and not s["undo"] and not s["trash"])
+    ok("Mehr geht nicht", op(op="undo").status_code == 409)
+    scanner.adf = "ScannerAdfLoaded"
+    scanner.queue = [letter([f"Anhang {n}"] + BODY) for n in range(2)]
+    H.post(U + "api/scan", json={"source": "feeder", "duplex": False})
+    s = until("zweiter Stapel", lambda s: idle(s) and len(s["pages"]) == 8)
+    ok("Zwei Scans sind zwei Stapel", len(s["docs"]) == 2 and not s["misplaced"]["all"])
+    op(op="merge", doc=s["docs"][1]["id"])
+    s = op(op="sort", whole=True).json()
+    ok("Und werden es wieder", [len(x) for x in docs(s)] == [6, 2] and docs(s)[0] == a)
+    op(op="discard")
+
+
 def the_inbox():
     """Das zweite Abteil: PDFs, die schon im Eingang liegen."""
     import hashlib
@@ -264,7 +305,8 @@ def two_passes():
     post("api/op", op="pair_flip")
     s = until("fertig", idle)
     ok("Zurückgekehrt", [d["pages"] for d in s["docs"]] == got)
-    post("api/op", op="merge", doc=s["docs"][1]["id"])
+    s = post("api/op", op="merge", doc=s["docs"][1]["id"]).json()
+    ok("Gemerkt ist die Reihenfolge Blatt für Blatt", not s["misplaced"]["all"])
     post("api/file", doc=s["docs"][0]["id"], name="Zwei Durchgänge", folder="00 Eingang")
     until("abgelegt", lambda s: not s["docs"] or s["docs"][0]["error"])
     txt = text_of(os.path.join(share, "Dokumente", "00 Eingang", "Zwei Durchgänge.pdf"))
@@ -510,6 +552,7 @@ def main():
 
         # Zwei Durchgänge: Der Stapel kommt umgekehrt und kopfüber wieder in den Einzug.
         two_passes()
+        the_order()
         the_inbox()
     finally:
         srv.terminate()

@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.10.0
+
+- «Wie eingescannt» beim Ordnen stellt die Reihenfolge her, in der die Seiten aus dem Scanner kamen. Wahlweise alles in einem Stapel, oder die Briefe bleiben und nur ihre Seiten werden sortiert. Das gilt auch für Stapel, die vor dem Update gescannt wurden
+- «Rückgängig» nimmt Schritt für Schritt zurück, was beim Ordnen geschah, auf dem Computer auch mit Ctrl+Z oder Cmd+Z
+- Im Eingang heisst es «Wie im Original»
+
 ## 1.9.1
 
 - Ein Ordner wie «Steuern 2024» wird für Briefe aus anderen Jahren nicht mehr vorgewählt, wenn es einen passenderen gibt
