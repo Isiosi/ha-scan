@@ -37,6 +37,7 @@ SESSIONS = {"scan": os.path.join(DATA, "session"), "inbox": os.path.join(DATA, "
 RECENT = os.path.join(DATA, "recent.json")
 HISTORY = os.path.join(DATA, "history.json")
 LEARNED = os.path.join(DATA, "learned.json")
+DONE = os.path.join(DATA, "erledigt.json")
 BLANK_INK = 0.0006
 COLOURED = 0.00012  # Ab diesem Anteil gilt eine Seite als farbig. Schon ein kleiner Stempel genügt.
 
@@ -70,6 +71,34 @@ def write_json(path, value):
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
+
+
+# Seiten aus vorhandenen PDFs gibt es in zwei Fassungen. «digital»: echter Text, sie kommt aus dem
+# Original. «scan»: ein Bild, das hergerichtet wird wie ein neuer Scan. Mit «orig» gilt das Original.
+
+def as_is(p):
+    """Kommt diese Seite aus dem Original statt aus dem hergerichteten Bild?"""
+    return bool(p.get("digital") or p.get("orig"))
+
+
+def overlaid(p):
+    """Digitale Seite mit gezeichneter Schrift, über die erkannter Text gelegt wird."""
+    return bool(p.get("overlay") and not p.get("orig"))
+
+
+def turned(p):
+    return p.get("oturn", 0) if p.get("scan") else (p["geo"] or {"turn": 0})["turn"]
+
+
+def settled(p):
+    return p["ocr"] in ("done", "failed") or (as_is(p) and not overlaid(p))
+
+
+def mark(p):
+    """Ändert sich, sobald die Seite anders aussieht oder anders gespeichert wird."""
+    if p.get("scan") and (p.get("orig") or not p.get("made")):
+        return f"o{p['oturn']}{'' if p.get('orig') else 'n'}"
+    return f"{p['v']}{'g' if p.get('grey') else ''}{'o' if p.get('orig') else ''}"
 
 
 class Store:
@@ -118,6 +147,9 @@ class Store:
 
     def shown(self, pid):
         """Die Fassung, die man sieht und die ins PDF kommt."""
+        p = self.s["pages"][pid]
+        if p.get("scan") and (p.get("orig") or not p.get("made")):
+            return os.path.join(self.dir, f"{pid}-orig{p['oturn']}.jpg")
         return self.grey(pid) if self.s["pages"][pid].get("grey") and os.path.exists(self.grey(pid)) else self.image(pid)
 
     def raw(self, pid):
@@ -185,7 +217,7 @@ class Store:
         """Ein PDF aus dem Eingang, an dem nichts geändert wurde. Es wird nur verschoben, nie neu geschrieben."""
         src = self.s["sources"].get(self.s["pages"][d["pages"][0]].get("src")) if d["pages"] else None
         return bool(src and d["pages"] == src["pages"] and all(
-            p.get("digital") and not p.get("overlay") and not p["geo"]["turn"] for p in map(self.s["pages"].get, d["pages"])))
+            as_is(p) and not overlaid(p) and not turned(p) for p in map(self.s["pages"].get, d["pages"])))
 
     def source_file(self, sid):
         return os.path.join(self.dir, f"quelle-{sid}.pdf")
@@ -198,10 +230,15 @@ class Store:
             pages = {}
             for pid, p in self.s["pages"].items():
                 blank = p["ink"] < BLANK_INK and p["words"] < 5
-                pages[pid] = {"v": f"{p['v']}{'g' if p.get('grey') else ''}", "grey": bool(p.get("grey")), "w": p["w"], "h": p["h"], "ocr": p["ocr"], "blank": blank,
-                              "geo": p["geo"], "clean": p["clean"], "tidy": bool(p.get("tidy")),
-                              "cut": bool(p.get("cut")) and not p.get("src"), "digital": bool(p.get("digital")),
-                              "crop": not p.get("digital") or bool(p.get("image"))}
+                old = p.get("scan") and (p.get("orig") or not p.get("made"))
+                w, h = p["osize"][::-1 if p["oturn"] % 180 else 1] if old else (p["w"], p["h"])
+                pages[pid] = {"v": mark(p), "grey": bool(p.get("grey")), "w": w, "h": h, "ocr": "done" if settled(p) else p["ocr"], "blank": blank,
+                              "geo": p["geo"], "clean": p["clean"], "tidy": bool(p.get("tidy") or p.get("orig")),
+                              "cut": bool(p.get("cut")) and not p.get("src"), "digital": as_is(p),
+                              "crop": bool(p.get("made")) if p.get("scan") else not p.get("digital"),
+                              # Zwei Fassungen zur Wahl, und hat das Original Text?
+                              "both": "scan" if p.get("scan") else "text" if p.get("overlay") else "", "orig": bool(p.get("orig")),
+                              "text": bool(p.get("otext", not p.get("overlay")))}
             docs = []
             for d in self.s["docs"]:
                 dates = []
@@ -215,6 +252,7 @@ class Store:
             return {
                 "docs": docs, "pages": pages, "pair": pair, "trash": [t["page"] for t in self.s["trash"]],
                 "filed": self.s["filed"], "history": shared["history"][:12], "scan": dict(self.scan), "recent": shared["recent"], "loading": self.s["loading"], "failed": self.failed,
+                "done": shared["done"] if self.dir == SESSIONS["inbox"] else [],
                 "default_folder": OPT.get("default_folder") or "",
                 "configured": {"scanner": bool(OPT.get("scanner_url")),
                                "nas": bool(OPT.get("nas_host") and OPT.get("nas_password"))},
@@ -232,7 +270,8 @@ def read_list(path):
 BOX = contextvars.ContextVar("box", default="scan")
 STORES = {box: Store(folder) for box, folder in SESSIONS.items()}
 store = LocalProxy(lambda: STORES[BOX.get()])
-shared = {"recent": read_list(RECENT), "history": read_list(HISTORY)}
+shared = {"recent": read_list(RECENT), "history": read_list(HISTORY), "done": read_list(DONE)}
+shared_lock = threading.Lock()
 SLOTS = threading.Semaphore(3)  # Ein Kern bleibt frei, egal in wie vielen Abteilen gearbeitet wird.
 
 
@@ -341,6 +380,8 @@ def page_worker():
         SLOTS.acquire()
         try:
             if job:
+                if p.get("scan") and not os.path.exists(os.path.join(store.dir, f"{pid}-raw.jpg")):
+                    pdfs.render(store.source_file(p["src"]), p["n"], DPI, os.path.join(store.dir, f"{pid}-raw.jpg"))
                 tmp = os.path.join(store.dir, f"{pid}-{v}-neu.jpg")
                 r = pg.tidy(store.raw(pid), tmp, job[0], DPI, QUALITY, STRAIGHTEN, job[1])
                 with store.cv:
@@ -349,7 +390,7 @@ def page_worker():
                         os.replace(tmp + ".grau", store.grey(pid))
                         if not p.get("chosen"):  # Von Hand Gewähltes bleibt.
                             p["grey"] = r["colour"] < COLOURED
-                        p.update(geo=r["geo"], w=r["w"], h=r["h"], ink=r["ink"], cut=r["cut"], v=v + 1, tidy=True, ocr="wait")
+                        p.update(geo=r["geo"], w=r["w"], h=r["h"], ink=r["ink"], cut=r["cut"], v=v + 1, tidy=True, made=True, ocr="wait")
                         store.save()
                 log.info("Seite ausgerichtet: %.1f s, %.2f Grad, %d x %d, %d KB, Farbe %.3f %%", time.monotonic() - began,
                          r["geo"]["angle"], r["w"], r["h"], r["bytes"] // 1024, r["colour"] * 100)
@@ -368,6 +409,8 @@ def page_worker():
                 if job:
                     p["tidy"] = True  # Dann eben unbearbeitet weiter.
                     status = "wait"
+                    if p.get("scan") and not p.get("made"):
+                        p["orig"], status = True, "failed"
                 else:
                     status = "failed"
         finally:
@@ -377,7 +420,7 @@ def page_worker():
                 store.drop_files(pid)
             elif p["v"] == v:
                 if not (job and status == "done"):
-                    p.update(ocr=status, words=words, dates=pg.best_dates(text))
+                    p.update(ocr=status, words=words, dates=pg.best_dates(text) or p.get("odates", []))
                     store.save()
             elif p["ocr"] == "run" and p["by"] == turn:
                 p["ocr"] = "wait"  # Inzwischen geändert: nochmals von vorne.
@@ -425,11 +468,13 @@ class Hints:
     def text(self, pids):
         out = []
         for p in pids:
-            try:
-                with open(store.ocr_base(p, store.s["pages"][p]["v"]) + ".txt", encoding="utf-8", errors="replace") as f:
-                    out.append(f.read())
-            except (OSError, KeyError):
-                pass
+            for path in (store.ocr_base(p, store.s["pages"].get(p, {}).get("v")) + ".txt", os.path.join(store.dir, f"{p}-quelle.txt")):
+                try:
+                    with open(path, encoding="utf-8", errors="replace") as f:
+                        out.append(f.read())
+                    break
+                except OSError:
+                    pass
         return "\n".join(out)[:40000]
 
     def worker(self):
@@ -439,8 +484,8 @@ class Hints:
                 while job is None:
                     for d in store.s["docs"]:
                         pages = [store.s["pages"][p] for p in d["pages"]]
-                        sig = (self.version, tuple((p, x["v"]) for p, x in zip(d["pages"], pages)))
-                        if all(x["ocr"] in ("done", "failed") for x in pages) and self.ready.get(d["id"], (None,))[0] != sig:
+                        sig = (self.version, tuple((p, x["v"], settled(x)) for p, x in zip(d["pages"], pages)))
+                        if all(settled(x) or x.get("otext") for x in pages) and self.ready.get(d["id"], (None,))[0] != sig:
                             dates = [x for p in pages for x in p["dates"]]
                             job = d["id"], sig, self.text(d["pages"]), dates[0] if dates else ""
                             break
@@ -482,7 +527,7 @@ def build(pids, out):
     """Schreibt das PDF. Digitale Seiten kommen unverändert aus dem Original, der Rest aus den Bildern."""
     with store.cv:
         pages = {p: dict(store.s["pages"][p]) for p in pids}
-        scans = [p for p in pids if not pages[p].get("digital")]
+        scans = [p for p in pids if not as_is(pages[p])]
         images = [(store.shown(p), store.ocr_base(p, pages[p]["v"]) + ".pdf") for p in scans]
     if len(scans) == len(pids):
         return pg.merge(images, out, DPI)
@@ -493,15 +538,15 @@ def build(pids, out):
         parts = []
         for p in pids:
             x = pages[p]
-            if not x.get("digital"):
+            if not as_is(x):
                 parts.append((extra[0], scans.index(p) + 1, 0))
                 continue
             path, number, text = store.source_file(x["src"]), x["n"], store.ocr_base(p, x["v"]) + ".pdf"
-            if x.get("overlay") and os.path.exists(text):
+            if overlaid(x) and os.path.exists(text):
                 extra.append(f"{out}.{p}")
                 pdfs.add_text(path, number, text, extra[-1])
                 path, number = extra[-1], 1
-            parts.append((path, number, x["geo"]["turn"]))
+            parts.append((path, number, turned(x)))
         pdfs.assemble(parts, out)
     finally:
         for path in extra:
@@ -510,9 +555,7 @@ def build(pids, out):
 
 
 def put_away(src):
-    """Das Original eines neu gespeicherten PDFs kommt aus dem Eingang, aber nie in den Abgrund."""
-    if not REPLACED_TO:
-        return "Das Original liegt noch im Eingang."
+    """Legt eine Datei aus dem Eingang in den Ordner für Ersetztes und Gelöschtes. Gibt den Namen dort zurück."""
     try:
         nas.folders(REPLACED_TO)
     except NasError:
@@ -521,7 +564,17 @@ def put_away(src):
     if nas.exists(REPLACED_TO, name):
         name = nas.free_name(REPLACED_TO, name) + ".pdf"
     nas.move(src["folder"], src["name"], REPLACED_TO, name)
-    return None
+    return name
+
+
+def tick(src, **more):
+    """Merkt sich, was mit einer Datei aus dem Eingang geschehen ist. Die Liste zeigt es einen Tag lang."""
+    now = time.time()
+    with shared_lock:
+        n = max([int(now * 1000), *(x["n"] + 1 for x in shared["done"][-1:])])
+        shared["done"] = [x for x in shared["done"] if x["at"] > now - 86400][-79:] + [
+            {"n": n, "from": src["name"], "time": src.get("time"), "at": now, **more}]
+        write_json(DONE, shared["done"])
 
 
 def file_doc(did):
@@ -533,7 +586,7 @@ def file_doc(did):
     try:
         filename = clean_name(name)
         with store.cv:
-            store.cv.wait_for(lambda: all(store.s["pages"][p]["ocr"] in ("done", "failed") for p in pids))
+            store.cv.wait_for(lambda: all(settled(store.s["pages"][p]) for p in pids))
             sources = {sid: src for sid, src in store.s["sources"].items() if any(store.s["pages"][p].get("src") == sid for p in pids)}
             plain = store.untouched(d)
             # Originale, von denen nach diesem Brief nichts mehr offen ist
@@ -548,6 +601,7 @@ def file_doc(did):
             src = next(iter(sources.values()))
             nas.move(src["folder"], src["name"], folder, filename)
             size = src["bytes"]
+            tick(src, name=filename, folder=folder, here=folder == src["folder"])
         else:
             build(pids, out)
             size = os.path.getsize(out)
@@ -556,8 +610,12 @@ def file_doc(did):
             first = nas.free_name(folder, filename) + ".pdf" if own else filename
             nas.store(folder, first, out)
             for src in finished:
+                if not REPLACED_TO:
+                    notice = "Abgelegt. Das Original liegt noch im Eingang."
+                    continue
                 try:
-                    notice = put_away(src) or notice
+                    put_away(src)
+                    tick(src, name=filename, folder=folder, here=folder == src["folder"])
                 except NasError as e:
                     log.warning("Original nicht weggelegt: %s", e)
                     notice = "Abgelegt. Das Original liegt noch im Eingang, es liess sich nicht verschieben."
@@ -602,7 +660,11 @@ def file_doc(did):
 def drop(d):
     """Nimmt einen Brief samt Dateien aus dem Abteil. Das NAS bleibt davon unberührt."""
     store.s["docs"].remove(d)
-    for p in d["pages"]:
+    forget(d["pages"])
+
+
+def forget(pids):
+    for p in list(pids):
         store.s["pages"].pop(p)
         store.drop_files(p)
     used = {p.get("src") for p in store.s["pages"].values()}
@@ -618,12 +680,12 @@ def idle():
 
 # Eingang --------------------------------------------------------------------
 
-def open_files(names, keep):
+def open_files(names):
     """Öffnet PDFs aus dem Eingang, eines nach dem anderen."""
     for name in names:
         error = None
         try:
-            open_file(name, keep)
+            open_file(name)
         except (NasError, pdfs.PdfError) as e:
             error = str(e)
         except Exception:
@@ -641,40 +703,39 @@ def open_files(names, keep):
             store.save()
 
 
-def open_file(name, keep):
+def open_file(name):
     sid, folder, began = new_id(), OPT.get("default_folder") or "", time.monotonic()
     path = store.source_file(sid)
     known = nas.fetch(folder, name, path)
-    added, whole = {}, {"turn": 0, "angle": 0.0, "crop": geometry.WHOLE}
+    added, whole, poor = {}, {"turn": 0, "angle": 0.0, "crop": geometry.WHOLE}, False
     for n, x in enumerate(pdfs.inspect(path), 1):
-        pid = new_id()
+        pid, bare = new_id(), pdfs.letters(x["text"]) < 25
         w, h = (math.ceil(v * pdfs.PREVIEW_DPI / 72 - .01) for v in x["size"])
         p = {"v": 0, "w": w, "h": h, "ink": 1, "ocr": "done", "words": pdfs.letters(x["text"]) // 5, "dates": pg.best_dates(x["text"]),
-             "geo": whole, "clean": False, "tidy": True, "digital": True, "image": x["image"], "src": sid, "n": n}
-        bare = pdfs.letters(x["text"]) < 25
-        redo = False
-        if x["image"] and not keep:
-            # Ein Scan. Ohne Text oder schief wird er hergerichtet wie ein neuer.
-            if not bare:
-                pdfs.render(path, n, 100, store.image(pid))
-                redo = pdfs.crooked(store.image(pid))
-                os.remove(store.image(pid))
-            redo = redo or bare
-        if redo:
-            raw = os.path.join(store.dir, f"{pid}-raw.jpg")
-            w, h = pdfs.render(path, n, DPI, raw)
-            shutil.copyfile(raw, store.image(pid))
-            p.update(w=w, h=h, ink=pg.ink(raw), ocr="wait", words=0, dates=[], geo=None, clean=CLEAN, tidy=False, digital=False)
-        elif bare and not keep:
-            # Weder Text noch Bild: leer, oder Schrift, die nur als Zeichnung vorliegt.
-            w, h = pdfs.render(path, n, DPI, store.image(pid))
-            p.update(w=w, h=h, ink=pg.ink(store.image(pid)))
-            if p["ink"] >= BLANK_INK:
-                p.update(ocr="wait", overlay=True)
-        if p["ocr"] == "done":
-            with open(store.ocr_base(pid, 0) + ".txt", "w", encoding="utf-8") as f:
-                f.write(x["text"])
+             "geo": whole, "clean": False, "tidy": True, "src": sid, "n": n}
+        if x["image"]:
+            p.update(scan=True, orig=True, oturn=0, osize=[math.ceil(v * pdfs.SCAN_DPI / 72 - .01) for v in x["size"]],
+                     otext=not bare, odates=p["dates"], geo=None, clean=CLEAN, tidy=False)
+            if not poor and (bare or not x["own"]):
+                # Fehlt irgendwo der Text oder liegt etwas schief, wird das ganze PDF hergerichtet.
+                probe = store.image(pid)
+                pdfs.render(path, n, 100, probe)
+                poor = pg.ink(probe) >= BLANK_INK if bare else pdfs.crooked(probe)
+                os.remove(probe)
+        else:
+            p["digital"] = True
+            if bare:
+                # Weder Text noch Bild: leer, oder Schrift, die nur als Zeichnung vorliegt.
+                w, h = pdfs.render(path, n, DPI, store.image(pid))
+                p.update(w=w, h=h, ink=pg.ink(store.image(pid)))
+                if p["ink"] >= BLANK_INK:
+                    p.update(ocr="wait", overlay=True)
+        with open(os.path.join(store.dir, f"{pid}-quelle.txt"), "w", encoding="utf-8") as f:
+            f.write(x["text"])
         added[pid] = p
+    for p in added.values() if poor else ():
+        if p.get("scan"):
+            p.update(orig=False, ocr="wait")
     stem = name[:-4]
     with store.cv:
         store.s["pages"].update(added)
@@ -685,24 +746,23 @@ def open_file(name, keep):
         store.s["docs"].append(d)
         store.save()
     log.info("PDF geöffnet: %.1f s, %d Seiten, davon %d neu herzurichten", time.monotonic() - began, len(added),
-             sum(not p["digital"] or bool(p.get("overlay")) for p in added.values()))
+             sum(p["ocr"] == "wait" for p in added.values()))
 
 
 PREVIEW = threading.Lock()
 
 
-def preview(pid, raw=False):
-    """Bild einer digitalen Seite. Es entsteht erst, wenn es jemand sehen will."""
+def preview(pid):
+    """Bild einer Seite aus dem Original. Es entsteht erst, wenn es jemand sehen will."""
     with store.cv:
         p = store.s["pages"].get(pid)
-        if not p or not p.get("digital"):
+        if not p or not (p.get("digital") or p.get("scan")):
             return
-        p = dict(p)
-    target = os.path.join(store.dir, f"{pid}-raw.jpg") if raw else store.image(pid)
+        p, target = dict(p), store.shown(pid)
     if not os.path.exists(target):
         with PREVIEW:
             if not os.path.exists(target):
-                pdfs.render(store.source_file(p["src"]), p["n"], DPI if raw else pdfs.PREVIEW_DPI, target, 0 if raw else p["geo"]["turn"])
+                pdfs.render(store.source_file(p["src"]), p["n"], pdfs.SCAN_DPI if p.get("scan") else pdfs.PREVIEW_DPI, target, turned(p))
 
 
 def clear(keep_filed=False):
@@ -841,7 +901,8 @@ def scan_dismiss():
 
 @app.get("/api/page/<pid>.jpg")
 def page(pid):
-    preview(pid, raw=request.args.get("size") == "raw")
+    if request.args.get("size") != "raw":
+        preview(pid)
     with store.cv:
         if pid not in store.s["pages"]:
             abort(404)
@@ -858,7 +919,7 @@ def page(pid):
             return send_file(small, mimetype="image/jpeg")
         if request.args.get("size") != "thumb":
             return send_file(path, mimetype="image/jpeg")
-        v = f'{store.s["pages"][pid]["v"]}{"g" if path == store.grey(pid) else ""}'
+        v = mark(store.s["pages"][pid])
         thumb = os.path.join(store.dir, f"{pid}-thumb{v}.jpg")
         if not os.path.exists(thumb):
             im = pg.Image.open(path)
@@ -929,6 +990,13 @@ def op():
             for pid in b["pages"]:
                 store.doc_of(pid)
                 p = s["pages"][pid]
+                if p.get("scan") and p.get("orig"):
+                    p["oturn"] = (p["oturn"] + turn) % 360
+                    continue
+                if p.get("scan") and not p.get("made"):
+                    raise UserError("Diese Seite wird gerade ausgerichtet.")
+                if overlaid(p) and not settled(p):
+                    raise UserError("Der Text dieser Seite wird noch erkannt.")
                 start = p["geo"] or {"turn": 0, "angle": 0.0, "crop": geometry.WHOLE}
                 if os.path.exists(store.image(pid)):
                     p["w"], p["h"] = pg.quick_turn(store.image(pid), turn)
@@ -957,11 +1025,10 @@ def op():
                         and crop[2] - crop[0] > .03 and crop[3] - crop[1] > .03 and abs(float(geo["angle"])) <= 15):
                     raise UserError("Dieser Ausschnitt ist zu klein.")
                 geo = {"turn": (p["geo"] or {"turn": 0})["turn"], "angle": float(geo["angle"]), "crop": crop}
-            if p.get("digital"):
-                # Ein Scan aus dem Eingang, der von Hand ausgerichtet wird. Ab jetzt zählt das Bild.
-                if not p.get("image") or not os.path.exists(os.path.join(store.dir, f"{b['page']}-raw.jpg")):
-                    raise UserError("Diese Seite ist digital und lässt sich nicht zuschneiden.")
-                p["digital"] = False
+            if p.get("digital") or p.get("scan") and not p.get("made"):
+                raise UserError("Diese Seite ist digital und lässt sich nicht zuschneiden." if p.get("digital") else "Diese Seite wird gerade ausgerichtet.")
+            if p.get("scan"):
+                p["orig"] = False
             p.update(geo=geo, clean=bool(b.get("clean", p["clean"])), v=p["v"] + 1, tidy=False)
             if p["ocr"] != "run":
                 p["ocr"] = "wait"
@@ -974,8 +1041,17 @@ def op():
         elif kind == "grey":
             for pid in b["pages"]:
                 store.doc_of(pid)
-                if s["pages"][pid].get("tidy") and not s["pages"][pid].get("digital"):
+                if s["pages"][pid].get("tidy") and not as_is(s["pages"][pid]):
                     s["pages"][pid].update(grey=bool(b.get("grey")), chosen=True)
+        elif kind == "version":
+            # Hergerichtet oder Original. Gespeichert wird, was gewählt ist.
+            for pid in b["pages"]:
+                store.doc_of(pid)
+                p = s["pages"][pid]
+                if p.get("scan") or p.get("overlay"):
+                    p["orig"] = bool(b.get("orig"))
+                    if p.get("scan") and not p["orig"] and not p.get("made") and p["ocr"] != "run":
+                        p.update(ocr="wait", tidy=False)
         elif kind == "close":
             # Nichts ändern, die Datei bleibt im Eingang.
             d = store.doc(b["doc"])
@@ -1012,12 +1088,14 @@ def op():
 def inbox():
     """Was im Eingang liegt."""
     folder = OPT.get("default_folder") or ""
-    return jsonify(folder=folder, files=nas.files(folder), replaced_to=REPLACED_TO)
+    # Was nach diesem Zeitpunkt erledigt wird, kann in der Liste noch stehen.
+    seen = max([0, *(x["n"] for x in shared["done"])])
+    return jsonify(folder=folder, files=nas.files(folder), replaced_to=REPLACED_TO, seen=seen)
 
 
 @app.post("/api/inbox/open")
 def inbox_open():
-    """Öffnet Dateien. keep heisst: genau so lassen, auch wenn Text fehlt oder etwas schief ist."""
+    """Öffnet Dateien aus dem Eingang."""
     if BOX.get() != "inbox":
         abort(400)
     b = request.get_json()
@@ -1025,9 +1103,6 @@ def inbox_open():
     if any("/" in n or "\\" in n or not n.lower().endswith(".pdf") for n in names):
         abort(400)
     with store.cv:
-        if b.get("keep"):
-            for d in [d for d in store.s["docs"] if d.get("original") in names]:
-                drop(store.doc(d["id"]))
         there = {src["name"] for src in store.s["sources"].values()} | set(store.s["loading"])
         names = [n for n in dict.fromkeys(names) if n not in there]
         for n in names:
@@ -1035,8 +1110,73 @@ def inbox_open():
         store.s["loading"] += names
         store.save()
     if names:
-        spawn(open_files, names, bool(b.get("keep")))
+        spawn(open_files, names)
     return state()
+
+
+@app.post("/api/inbox/delete")
+def inbox_delete():
+    """Legt eine Datei aus dem Eingang zum Gelöschten. Endgültig gelöscht wird hier nie etwas."""
+    name = str(request.get_json()["name"])
+    if BOX.get() != "inbox" or "/" in name or "\\" in name or not name.lower().endswith(".pdf"):
+        abort(400)
+    if not REPLACED_TO:
+        raise UserError("Dafür braucht es in den Einstellungen der App einen Ordner für Ersetztes und Gelöschtes.")
+    folder = OPT.get("default_folder") or ""
+    with store.cv:
+        if name in store.s["loading"]:
+            raise UserError("Diese Datei wird gerade geöffnet.")
+        sids = {sid for sid, src in store.s["sources"].items() if src["name"] == name}
+        pids = {p for p, x in store.s["pages"].items() if x.get("src") in sids}
+        if any(d["filing"] and pids & set(d["pages"]) for d in store.s["docs"]):
+            raise UserError("Dieser Brief wird gerade abgelegt.")
+        known = next((f for f in nas.files(folder) if f["name"] == name), None)
+        if not known:
+            raise UserError("Diese Datei liegt nicht mehr im Eingang.")
+        stored = put_away({"folder": folder, "name": name})
+        tick(known, deleted=True, stored=stored, folder=REPLACED_TO)
+        store.failed.pop(name, None)
+        for d in store.s["docs"]:
+            d["pages"] = [p for p in d["pages"] if p not in pids]
+        store.s["trash"] = [t for t in store.s["trash"] if t["page"] not in pids]
+        forget(pids)
+        store.prune()
+        if idle() and not store.s["trash"]:
+            clear(keep_filed=True)
+        store.save()
+    return state()
+
+
+@app.post("/api/inbox/restore")
+def inbox_restore():
+    """Holt eine eben gelöschte Datei zurück."""
+    n = request.get_json()["n"]
+    entry = next((x for x in shared["done"] if x["n"] == n and x.get("deleted")), None)
+    if not entry:
+        raise UserError("Das lässt sich nicht mehr rückgängig machen. Die Datei liegt noch beim Gelöschten.")
+    nas.move(entry["folder"], entry["stored"], OPT.get("default_folder") or "", entry["from"])
+    with shared_lock:
+        shared["done"] = [x for x in shared["done"] if x["n"] != n]
+        write_json(DONE, shared["done"])
+    return state()
+
+
+@app.get("/api/page/<pid>/words")
+def page_words(pid):
+    """Die Wörter der Seite, so wie sie gerade zu sehen ist. Zum Antippen beim Benennen."""
+    with store.cv:
+        p = store.s["pages"].get(pid)
+        if not p:
+            abort(404)
+        p, read = dict(p), store.ocr_base(pid, p["v"]) + ".pdf"
+    old = p.get("scan") and (p.get("orig") or not p.get("made"))
+    if old or p.get("digital") and not overlaid(p):
+        found = pdfs.words(store.source_file(p["src"]), p["n"], turned(p))
+        return jsonify(ready=bool(found) or as_is(p), words=found)
+    if p["ocr"] not in ("done", "failed"):
+        return jsonify(ready=False, words=[])
+    found = pdfs.words(read, 1, turned(p) if p.get("digital") else 0) if os.path.exists(read) else []
+    return jsonify(ready=True, words=found)
 
 
 @app.get("/api/folders")

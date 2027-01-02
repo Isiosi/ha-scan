@@ -1,4 +1,5 @@
 """Vorhandene PDFs ansehen: Welche Seiten sind digital, welche nur ein Bild, und wo fehlt der Text?"""
+import html
 import os
 import re
 import subprocess
@@ -8,6 +9,7 @@ from PIL import Image
 import geometry
 
 PREVIEW_DPI = 130
+SCAN_DPI = 200  # Für das Original eines Scans, damit der Vergleich mit der neuen Fassung fair ist.
 
 
 class PdfError(Exception):
@@ -41,9 +43,10 @@ def inspect(path, limit=300):
         except (IndexError, ValueError, ZeroDivisionError):
             continue
     pages = []
+    own = re.search(r"^Producer:\s+HA Scan$", r.stdout, re.M) is not None
     for i, (w, h) in enumerate(sizes):
         w, h = float(w), float(h)
-        pages.append({"text": texts[i] if i < len(texts) else "", "image": area[i] > .8 * w * h,
+        pages.append({"text": texts[i] if i < len(texts) else "", "image": area[i] > .8 * w * h, "own": own,
                       "size": (h, w) if i < len(turns) and int(turns[i]) % 180 else (w, h)})
     return pages
 
@@ -74,7 +77,32 @@ def crooked(image):
     """Liegt ein gescanntes Bild sichtbar schief?"""
     with Image.open(image) as im:
         tilt, sure = geometry.text_skew(im.convert("RGB"))
-    return sure >= 1.6 and .35 < abs(tilt) < 7
+    return sure >= 1.6 and .25 < abs(tilt) < 7
+
+
+def words(path, number, turn=0):
+    """Alle Wörter einer Seite in Lesereihenfolge: Lage in Anteilen der Seite, Text, Zeile."""
+    out = _run("pdftotext", "-bbox-layout", "-f", str(number), "-l", str(number), path, "-").stdout
+    size = re.search(r'<page width="([\d.]+)" height="([\d.]+)"', out)
+    if not size:
+        return []
+    w, h = float(size[1]) or 1, float(size[2]) or 1
+    found, line = [], 0
+    for m in re.finditer(r'<line |<word xMin="([-\d.]+)" yMin="([-\d.]+)" xMax="([-\d.]+)" yMax="([-\d.]+)">(.*?)</word>', out, re.S):
+        if m[5] is None:
+            line += 1
+            continue
+        text = html.unescape(m[5]).strip()
+        x0, y0, x1, y1 = float(m[1]) / w, float(m[2]) / h, float(m[3]) / w, float(m[4]) / h
+        if turn == 90:
+            x0, y0, x1, y1 = 1 - y1, x0, 1 - y0, x1
+        elif turn == 180:
+            x0, y0, x1, y1 = 1 - x1, 1 - y1, 1 - x0, 1 - y0
+        elif turn == 270:
+            x0, y0, x1, y1 = y0, 1 - x1, y1, 1 - x0
+        if text and x1 > 0 and y1 > 0 and x0 < 1 and y0 < 1:
+            found.append([round(x0, 4), round(y0, 4), round(x1, 4), round(y1, 4), text, line])
+    return found
 
 
 def assemble(parts, target):

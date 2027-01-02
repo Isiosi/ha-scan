@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.9.0
+
+- Erledigte PDFs bleiben im Eingang bis Mitternacht sichtbar, aber grau und durchgestrichen, mit neuem Namen und Ordner
+- Scans aus dem Eingang werden als Ganzes ausgerichtet, nicht mehr nur die schiefen Seiten. Mit «Ausgerichtet» und «Original» lässt sich wechseln, gespeichert wird, was gewählt ist
+- PDFs im Eingang löschen, in der Liste oder beim Benennen. Sie kommen in den Ordner für Ersetztes und Gelöschtes und lassen sich zurückholen
+- Ist ein Datum gewählt, verschwinden die anderen. Nimmt man es wieder heraus, sind alle zurück
+- Wörter im Brief antippen übernimmt sie in den Namen. Gedrückt halten nimmt die Zeile, ziehen einen ganzen Satz. Ein angetipptes Datum steht gleich richtig geschrieben vorne
+
 ## 1.8.0
 
 - Neues Abteil «Eingang»: PDFs, die schon im Eingangsordner liegen, benennen, ordnen, trennen und ablegen, mit denselben Werkzeugen wie beim Scannen

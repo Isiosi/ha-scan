@@ -184,6 +184,8 @@ class Nas:
         try:
             return self._run(work)
         except SMBOSError as e:
+            if missing(e):
+                raise NasError("Diese Datei liegt nicht mehr hier.") from e
             raise NasError(self._explain(e, "Die Datei konnte nicht gelesen werden.")) from e
 
     def unchanged(self, folder, name, known):

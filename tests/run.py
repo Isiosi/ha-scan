@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -169,9 +170,19 @@ def the_inbox():
     before = sha(at("00 Eingang", "nochmals.pdf"))
     send("api/inbox/open", names=["nochmals.pdf"])
     s = wait("offen", lambda s: s["docs"] and not s["loading"])
-    send("api/inbox/open", names=["nochmals.pdf"], keep=True)
-    s = wait("behalten", lambda s: s["docs"] and not s["loading"])
-    ok("Original behalten", s["docs"][0]["untouched"])
+    p = s["docs"][0]["pages"][0]
+    ok("Scan ohne Text: hergerichtet ist vorgewählt", s["pages"][p]["both"] == "scan" and not s["pages"][p]["orig"] and not s["docs"][0]["untouched"])
+    s = send("api/op", op="version", pages=[p], orig=True).json()
+    ok("Umschalten auf das Original", s["docs"][0]["untouched"] and s["pages"][p]["orig"])
+    seen = H.get(U + f"api/page/{p}.jpg" + B)
+    ok("Das Original ist auch zu sehen", seen.ok and Image.open(BytesIO(seen.content)).size == (s["pages"][p]["w"], s["pages"][p]["h"]))
+    w = H.get(U + f"api/page/{p}/words" + B).json()
+    ok("Das Original hat keine Wörter", w == {"ready": True, "words": []})
+    send("api/op", op="version", pages=[p], orig=False)
+    wait("hergerichtet", idle)
+    w = H.get(U + f"api/page/{p}/words" + B).json()
+    at_ = next((x for x in w["words"] if x[4].startswith("Stadtwerke")), None)
+    ok("Hergerichtet lassen sich Wörter antippen: " + str(at_), at_ and .05 < at_[0] < .3 and at_[1] < .2 and at_[2] > at_[0] and at_[3] > at_[1])
     send("api/op", op="close", doc=s["docs"][0]["id"])
     ok("Überspringen ändert nichts", not get_()["docs"] and sha(at("00 Eingang", "nochmals.pdf")) == before)
     send("api/inbox/open", names=["Teil 1.pdf"])
@@ -181,6 +192,46 @@ def the_inbox():
     send("api/file", doc=s["docs"][0]["id"], name="Anders", folder="00 Eingang")
     s = wait("geändert", lambda s: not s["docs"] or s["docs"][0]["error"])
     ok("Inzwischen geänderte Datei wird nicht angefasst", "inzwischen geändert" in s["docs"][0]["error"] and os.path.exists(at("00 Eingang", "Teil 1.pdf")))
+    send("api/op", op="discard")
+
+    # Erledigtes, Löschen und Zurückholen
+    done = get_()["done"]
+    ok("Erledigtes ist vermerkt: " + ", ".join(x["from"] for x in done), {"Dokument_4711.pdf", "scan0001.pdf", "gesperrt.pdf"} <= {x["from"] for x in done}
+       and next(x for x in done if x["from"] == "scan0001.pdf")["name"] == "2026-11-03 Stadtwerke Beispiel Brief.pdf")
+    send("api/inbox/open", names=["nochmals.pdf"])
+    wait("offen", lambda s: s["docs"] and not s["loading"])
+    s = send("api/inbox/delete", name="nochmals.pdf").json()
+    last = s["done"][-1]
+    ok("Gelöscht heisst weggelegt", not s["docs"] and last["deleted"] and not os.path.exists(at("00 Eingang", "nochmals.pdf")) and sha(at("zum löschen", "nochmals.pdf")) == before)
+    ok("Zweimal löschen geht nicht", send("api/inbox/delete", name="nochmals.pdf").status_code == 409)
+    s = send("api/inbox/restore", n=last["n"]).json()
+    ok("Zurückgeholt", sha(at("00 Eingang", "nochmals.pdf")) == before and all(x["n"] != last["n"] for x in s["done"]))
+    ok("Nur aus dem Eingang löschen", send("api/inbox/delete", name="../01 Dokumente/x.pdf").status_code == 400)
+
+    # Ein gerader Scan mit Text bleibt, wie er ist. Umschalten geht trotzdem, und die Wahl zählt.
+    subprocess.run(["tesseract", f"{plain}-gerade.jpg", at("00 Eingang", "gerade"), "-l", "deu", "--dpi", "300", "pdf"], capture_output=True)
+    shutil.copy(at("01 Dokumente", "Steuern", "2026-11-03 Stadtwerke Beispiel Brief.pdf"), at("00 Eingang", "eigenes.pdf"))
+    send("api/inbox/open", names=["gerade.pdf", "eigenes.pdf"])
+    s = wait("gerade", lambda s: len(s["docs"]) == 2 and ready(s))
+    ok("Gerade und mit Text, oder von dieser App: Original vorgewählt", all(d["untouched"] and d["hint"]["sender"] == "Stadtwerke Beispiel" for d in s["docs"]))
+    d = s["docs"][0]
+    p = d["pages"][0]
+    w = H.get(U + f"api/page/{p}/words" + B).json()["words"]
+    ok("Wörter im Original", any(x[4] == "Versicherung" for x in w))
+    one = next(x for x in w if x[4] == "Versicherung")
+    send("api/op", op="rotate", pages=[p], degrees=90)
+    two = next(x for x in H.get(U + f"api/page/{p}/words" + B).json()["words"] if x[4] == "Versicherung")
+    ok("Wörter drehen mit", abs(two[1] - one[0]) < .01 and abs(two[2] - (1 - one[1])) < .01)
+    send("api/op", op="rotate", pages=[p], degrees=270)
+    s = send("api/op", op="version", pages=[p], orig=False).json()
+    ok("Herrichten erst auf Wunsch", s["pages"][p]["ocr"] in ("wait", "run"))
+    s = wait("nachgeholt", idle)
+    ok("Jetzt hergerichtet", not s["docs"][0]["untouched"] and s["pages"][p]["tidy"] and s["pages"][p]["crop"])
+    first = sha(at("00 Eingang", "gerade.pdf"))
+    send("api/op", op="version", pages=[p], orig=True)
+    send("api/file", doc=d["id"], name="Gerade abgelegt", folder="01 Dokumente/Steuern")
+    wait("abgelegt", lambda s: len(s["docs"]) == 1)
+    ok("Gewähltes Original ist Byte für Byte das Original", sha(at("01 Dokumente", "Steuern", "Gerade abgelegt.pdf")) == first)
     send("api/op", op="discard")
     ok("Keine Reste", os.listdir(os.path.join(data, "session-eingang")) in ([], ["state.json"]))
 

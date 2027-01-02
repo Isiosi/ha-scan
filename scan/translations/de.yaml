@@ -24,8 +24,8 @@ configuration:
     name: Vorschläge lernen aus
     description: "Ordner, dessen Dateinamen und Unterordner als Vorbild für Absender und Ordner dienen, zum Beispiel 01 Dokumente. Gelesen werden nur die Namen, keine Inhalte. Leer heisst: nur aus dem lernen, was du mit dieser App ablegst."
   replaced_to:
-    name: Ersetzte Originale
-    description: "Dorthin kommt ein PDF aus dem Eingang, wenn die App es neu speichern musste. Die App löscht es nie. Leer heisst: Das Original bleibt im Eingang liegen."
+    name: Ordner für Ersetztes und Gelöschtes
+    description: "Dorthin kommt ein PDF aus dem Eingang, wenn du es löschst oder die App es neu speichern musste. Endgültig gelöscht wird nie etwas. Leer heisst: Originale bleiben im Eingang liegen, und Löschen geht nicht."
   ocr_languages:
     name: Sprache der Texterkennung
     description: "auto erkennt Deutsch, Englisch, Französisch und Italienisch selbst. Fest einstellen geht mit deu, eng, fra oder ita."

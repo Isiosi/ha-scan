@@ -10,7 +10,8 @@ Eine App für Home Assistant, die Briefe über einen Netzwerkscanner mit eSCL (A
 - Beidseitig automatisch oder in zwei Durchgängen, dann sortiert die App die Rückseiten ein
 - Mehrere Seiten auswählen und gemeinsam bearbeiten
 - Vorschläge für Absender, Dokumentart und Ordner, gelernt aus den eigenen Dateinamen
-- PDFs aus einem Eingangsordner mit denselben Werkzeugen benennen und ablegen. Digitale PDFs bleiben dabei unverändert
+- PDFs aus einem Eingangsordner mit denselben Werkzeugen benennen und ablegen. Digitale PDFs bleiben dabei unverändert, Scans gibt es ausgerichtet oder als Original
+- Wörter im Dokument antippen, um sie in den Namen zu übernehmen
 - Texterkennung mit Tesseract, auf dem Kopf stehende Seiten werden gedreht
 - Ablage per SMB. Es wird nie eine Datei überschrieben, und die Scans werden erst gelöscht, wenn die Kopie auf dem NAS geprüft ist
 

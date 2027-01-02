@@ -4,7 +4,7 @@
 
 1. Papier einlegen, **Scannen** tippen.
 2. Ordnen: Antippen zeigt eine Seite gross. Gedrückt halten wählt sie aus, danach lassen sich weitere antippen und zusammen drehen, verschieben, löschen oder zu einem neuen Brief machen. Wer beim Halten weiterzieht, verschiebt direkt. Die Schere trennt zwei Briefe. Mit **Weitere Seiten** kommen weitere Seiten dazu.
-3. **Benennen**: Namen eintragen, Ordner wählen, **Ablegen**. Datum, Absender, Dokumentart und passende Ordner lassen sich antippen, nochmals antippen nimmt sie wieder heraus. In der Ordnerwahl lässt sich auch ein neuer Ordner anlegen.
+3. **Benennen**: Namen eintragen, Ordner wählen, **Ablegen**. Datum, Absender, Dokumentart und passende Ordner lassen sich antippen, nochmals antippen nimmt sie wieder heraus. In der Ordnerwahl lässt sich auch ein neuer Ordner anlegen. Auch Wörter im Brief lassen sich antippen: Ein Tipp nimmt ein Wort, gedrückt halten die Zeile, ziehen einen ganzen Satz. Nochmals antippen nimmt es wieder heraus.
 
 Jede Seite wird automatisch ausgerichtet und zugeschnitten. Passt das einmal nicht, hilft in der Grossansicht das Zuschneiden-Symbol. Das Original bleibt bis zum Ablegen erhalten, «Automatisch» stellt den Vorschlag wieder her.
 
@@ -19,7 +19,9 @@ Ein angefangener Stapel bleibt erhalten, auch wenn Home Assistant neu startet. E
 Das Abteil **Eingang** zeigt die PDFs, die direkt im vorgeschlagenen Ordner liegen, zum Beispiel `00 Eingang`. Antippen öffnet eines, **Alle durchgehen** nimmt sie der Reihe nach. Ordnen und Benennen gehen wie beim Scannen, auch trennen und verbinden.
 
 - **Digitale PDFs** bleiben Byte für Byte gleich und werden nur umbenannt und verschoben.
-- **Scans ohne Text oder mit schiefen Seiten** werden ausgerichtet und durchsuchbar gemacht. Das alte Original kommt in den Ordner **Ersetzte Originale**. Wer das nicht will, tippt auf **Lieber das Original behalten**.
+- **Scans** werden ausgerichtet und durchsuchbar gemacht, sobald eine Seite schief liegt oder keinen Text hat. Unten links im Bild lässt sich zwischen **Ausgerichtet** und **Original** wechseln. Gespeichert wird, was gewählt ist. Liegt ein Scan schon gerade und hat Text, ist das Original vorgewählt. Musste die App ein PDF neu schreiben, kommt das alte in den **Ordner für Ersetztes und Gelöschtes**.
+- **Löschen** verschiebt eine Datei ebenfalls dorthin. Bis Mitternacht lässt sie sich in der Liste zurückholen. Endgültig löscht die App nie etwas.
+- **Erledigtes** bleibt bis Mitternacht grau und durchgestrichen in der Liste.
 - **Überspringen** schliesst ein PDF, ohne etwas daran zu ändern.
 - Ändert sich eine Datei, während sie offen ist, fasst die App sie nicht an und sagt es.
 - PDFs, die zum Öffnen ein Passwort brauchen, kann die App nicht lesen.

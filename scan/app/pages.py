@@ -144,7 +144,9 @@ def write_pdf(pages, target, dpi):
         start = f.tell()
         f.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1))
         f.writelines(b"%010d 00000 n \n" % at for at in places)
-        f.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, start))
+        # Am Hersteller erkennt die App ihre eigenen PDFs wieder und rechnet sie nicht nochmals um.
+        f.write(b"trailer\n<< /Size %d /Root 1 0 R /Info << /Producer (HA Scan) >> >>\nstartxref\n%d\n%%%%EOF\n"
+                % (len(objects) + 1, start))
 
 
 def _qpdf(*args):

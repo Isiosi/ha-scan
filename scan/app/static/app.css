@@ -128,13 +128,16 @@ details.more>summary svg{width:16px;height:16px;transition:transform .2s}details
 .letters h1{font-size:22px;font-stretch:108%;margin:0 4px 14px}
 .letters ul{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .letters li+li{border-top:1px solid var(--line)}
-.letters li button{display:flex;gap:14px;align-items:center;width:100%;text-align:left;border:0;border-radius:0;padding:13px 16px;min-height:64px;background:none}
-.letters li button>span:nth-of-type(1):not(.spin){flex:1}.letters li button>.spin+span{flex:1}
+.letters li{display:flex;align-items:center}
+.letters li .open{flex:1;min-width:0;display:flex;gap:14px;align-items:center;width:100%;text-align:left;border:0;border-radius:0;padding:13px 16px;min-height:64px;background:none}
+.letters li .open>span:nth-of-type(1):not(.spin){flex:1}.letters li .open>.spin+span{flex:1}
+.letters li .del{border:0;background:none;border-radius:0;min-height:64px;width:54px;padding:0;flex:none;display:grid;place-items:center}.letters li .del svg{width:20px;height:20px}
+.letters .gone{gap:14px;padding:11px 16px;min-height:60px;background:color-mix(in srgb,var(--glass) 55%,var(--card));color:var(--soft)}.letters .gone .what{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.35}.letters .gone s{text-decoration-thickness:1.5px}.letters .gone .link{white-space:nowrap}
 .letters li svg{color:var(--soft)}.letters li b{display:block;font-weight:600;overflow-wrap:anywhere;line-height:1.3}.letters li small{display:block}
-.letters li i{font:600 13px/24px Archivo,sans-serif;background:var(--tint);border-radius:12px;padding:0 10px;white-space:nowrap}
+.letters li .open i{font:600 13px/24px Archivo,sans-serif;background:var(--tint);border-radius:12px;padding:0 10px;white-space:nowrap}
 .letters li .bad small{color:var(--bad)}
 .letters .none{color:var(--soft);margin:0 4px;max-width:52ch}.machine p{margin:0;color:var(--soft)}
-@media(hover:hover){.letters li button:not(:disabled):hover{background:var(--tint)}}
+@media(hover:hover){.letters li .open:not(:disabled):hover,.letters li .del:not(:disabled):hover{background:var(--tint)}}
 @media(min-width:720px){.letters{flex:1;min-width:0;border-bottom:0;overflow:auto}.letters>div{padding:30px 32px}.letters h1{font-size:25px}}
 .info{font-size:15px;color:var(--soft);display:grid;gap:2px;justify-items:start}.info:empty{display:none}.info p{margin:0;overflow-wrap:anywhere}
 button.link{border:0;background:none;padding:0;min-height:0;color:var(--accent);text-align:left;text-decoration:underline;text-underline-offset:3px;line-height:1.5}
@@ -195,8 +198,15 @@ button.link{border:0;background:none;padding:0;min-height:0;color:var(--accent);
 .viewer .sheet{margin:0 auto;padding:16px;width:100%;display:grid;gap:16px}
 .viewer img{width:100%;height:auto;display:block;background:#fff;box-shadow:var(--lift)}
 .zoom{position:absolute;right:16px;bottom:16px;display:flex;box-shadow:var(--lift);border-radius:var(--r)}
-.tone{position:absolute;left:16px;bottom:16px;display:flex;box-shadow:var(--lift);border-radius:var(--r)}.tone button{padding:0 12px;font-size:14px;color:var(--soft)}.tone button[aria-pressed=true]{background:var(--tint);color:var(--ink);font-weight:600}.tone button:first-child{border-radius:var(--r) 0 0 var(--r);border-right:0}.tone button:last-child{border-radius:0 var(--r) var(--r) 0}
+.picks{position:absolute;left:16px;bottom:16px;display:grid;gap:8px;justify-items:start;pointer-events:none}.picks>*{pointer-events:auto}
+.tone{display:flex;background:var(--card);box-shadow:var(--lift);border-radius:var(--r)}.tone button{padding:0 12px;font-size:14px;color:var(--soft)}.tone button[aria-pressed=true]{background:var(--tint);color:var(--ink);font-weight:600}.tone button:first-child{border-radius:var(--r) 0 0 var(--r);border-right:0}.tone button:last-child{border-radius:0 var(--r) var(--r) 0}
 .zoom button{width:46px;padding:0;font-size:22px}.zoom button:first-child{border-radius:var(--r) 0 0 var(--r);border-right:0}.zoom button:last-child{border-radius:0 var(--r) var(--r) 0}
+
+/* Wörter zum Antippen */
+.leaf{position:relative;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}.leaf.word{cursor:pointer}.leaf img{-webkit-user-drag:none}
+.leaf i{position:absolute;pointer-events:none;border-radius:3px;outline:2px solid transparent;mix-blend-mode:multiply}
+.leaf .on{background:#ffdf6b;outline-color:#ffdf6b}.leaf .hov{background:#c5d1ff;outline-color:#c5d1ff}
+.howto{margin:0;color:var(--soft);font-size:14px;line-height:1.35}
 
 /* Benennen */
 .name{height:100%;display:grid;grid-template-rows:minmax(0,1fr) auto}
@@ -213,7 +223,7 @@ label.nm{font-weight:600;display:grid;gap:5px}
 .chips button.hint{border-color:var(--accent);color:var(--accent)}.chips button.hint[aria-pressed=true]{color:var(--ink);border-color:transparent}
 .chips span{color:var(--soft);font-size:14px;white-space:nowrap}
 .folder{display:flex;align-items:center;gap:10px;text-align:left;width:100%}.folder span{flex:1;overflow-wrap:anywhere}
-.row{display:flex;gap:10px}
+.row{display:flex;gap:10px}form .row .del{width:48px;padding:0;flex:none;display:grid;place-items:center}
 .lab{display:none;font-weight:600;margin-bottom:-6px}
 .err{color:var(--bad);display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 @media(min-width:860px){
@@ -235,11 +245,11 @@ label.nm{font-weight:600;display:grid;gap:5px}
 /* Mit offener Bildschirmtastatur bleibt nur das Nötigste, der Rest gehört dem Brief. */
 .sugg{display:grid;gap:inherit;min-width:0}
 @media(max-width:859px){
-  .typing #top,.typing form h2,.typing .info,.typing .lbl,.typing form .folder,.typing form .row,.typing form>.chips{display:none}
+  .typing #top,.typing form h2,.typing .info,.typing .howto,.typing .lbl,.typing form .folder,.typing form .row,.typing form>.chips{display:none}
   .typing form{padding:8px 12px;gap:8px;box-shadow:0 -3px 12px rgba(0,0,0,.12)}
   .typing .sugg{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}.typing .sugg .chips{overflow:visible;flex:none}
   .typing .field input{padding:10px 12px}
-  .typing .viewer .sheet{padding:8px}.typing .tone{display:none}.typing .zoom{right:10px;bottom:10px}.typing .zoom button{min-height:40px;width:42px}
+  .typing .viewer .sheet{padding:8px}.typing .picks{display:none}.typing .zoom{right:10px;bottom:10px}.typing .zoom button{min-height:40px;width:42px}
   .above .name{grid-template-rows:auto minmax(0,1fr)}.above form{order:-1;border-top:0;border-bottom:1px solid var(--line)}
 }
 

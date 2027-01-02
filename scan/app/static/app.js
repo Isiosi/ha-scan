@@ -63,6 +63,9 @@ async function pollScanner(){
 }
 async function readSystem(){if(!document.hidden)try{sys=await call("api/system");if(S&&onStart()){drawn="";draw()}}catch{}setTimeout(readSystem,300000)}
 let inboxTimer;
+/* Was erledigt ist, verschwindet sofort aus der Liste der offenen Dateien, auch wenn sie noch nicht neu gelesen ist. */
+const openInbox=()=>(inbox?.files||[]).filter(f=>!S?.done?.some(x=>x.from===f.name&&x.n>(inbox.seen||0)));
+let ticks="";
 async function readInbox(){
   clearTimeout(inboxTimer);
   if(!document.hidden)try{inbox=await(await fetch("api/inbox")).json();if(S)draw()}catch{}
@@ -88,6 +91,7 @@ function draw(){
     if(!S.failed[n])break;
     goTo.shift();
   }
+  if(inInbox()){const k=JSON.stringify([S.done.map(x=>x.n),Object.keys(S.failed)]);if(k!==ticks){ticks=k;readInbox()}}
   drawSteps();
   for(const k of pics.keys())if(!S.pages[k.split("/")[0]])pics.delete(k);
   const empty=onStart();
@@ -105,7 +109,7 @@ function draw(){
 /* Kopfzeile -------------------------------------------------------------- */
 let stepKey="";
 function drawSteps(){
-  const start=!S||onStart(),at=start?0:mode==="name"?2:1,wait=!S||S.pair?.phase==="wait"||S.scan.running,count=inbox?.files?.length||0,key=[box,at,wait,!S?.docs.length,count].join("|");
+  const start=!S||onStart(),at=start?0:mode==="name"?2:1,wait=!S||S.pair?.phase==="wait"||S.scan.running,count=openInbox().length,key=[box,at,wait,!S?.docs.length,count].join("|");
   if(key===stepKey)return;stepKey=key;
   const part=(id,i,t,n)=>{const b=el("button",{html:icon(i),"aria-label":t+(n?`, ${plural(n,"Datei","Dateien")}`:""),onclick:()=>id===box?0:enter(id)},el("span",{textContent:t}),n?el("b",{textContent:n}):null);if(id===box)b.setAttribute("aria-current","page");return b};
   $("#parts").replaceChildren(part("scan","scan","Scannen"),part("inbox","inbox","Eingang",count));
@@ -173,26 +177,35 @@ function when(t){
 }
 function cancelButton(){return el("button",{textContent:"Abbrechen",disabled:S.scan.cancelling,onclick:()=>{S.scan.cancelling=true;draw();act({},"api/scan/cancel")}})}
 /* Eingang: die Liste der PDFs, die noch niemand eingeordnet hat */
-function openFiles(names,keepAsIs){
+function openFiles(names){
   const there=S.docs.find(d=>d.original===names[0]);
-  if(there&&!keepAsIs){current=there.id;mode="name";drawn="";draw();names=names.slice(1);if(!names.length)return}else{goTo=[...names];for(const n of names)delete S.failed[n];if(mode==="name"&&!keepAsIs)save.now()}
-  act({names,keep:!!keepAsIs},"api/inbox/open");
+  if(there){current=there.id;mode="name";drawn="";draw();names=names.slice(1);if(!names.length)return}else{goTo=[...names];for(const n of names)delete S.failed[n];if(mode==="name")save.now()}
+  act({names},"api/inbox/open");
 }
 function drawList(){
-  const files=inbox?.files,sig="list"+JSON.stringify([files,inbox?.error,S.docs.map(d=>[d.original,d.name,d.filing,d.error]),S.loading,S.failed,S.history,S.filed.length,WIDE.matches]);if(sig===drawn)return;drawn=sig;
+  const files=inbox?.files&&openInbox(),gone=S.done.filter(x=>!x.here&&new Date(x.at*1000).toDateString()===new Date().toDateString()),sig="list"+JSON.stringify([files,gone,inbox?.error,S.docs.map(d=>[d.original,d.name,d.filing,d.error]),S.loading,S.failed,S.history,S.filed.length,WIDE.matches]);if(sig===drawn)return;drawn=sig;
   const top=$(".start")?.scrollTop||0,rest=(files||[]).filter(f=>!S.docs.some(d=>d.original===f.name)),open=(files||[]).length-rest.length;
   const all=el("button",{class:"main",disabled:!files?.length||!!S.loading.length,textContent:S.loading.length?`${plural(S.loading.length,"Datei wird","Dateien werden")} geöffnet …`:!files?.length?"Nichts zu tun":files.length===1?"Öffnen":`Alle ${files.length} durchgehen`,onclick:()=>openFiles(files.map(f=>f.name))});
   const row=f=>{
     const d=S.docs.find(x=>x.original===f.name),wait=S.loading.includes(f.name),bad=!d&&!wait&&S.failed[f.name];
-    return el("li",{},el("button",{class:bad?"bad":"",disabled:wait||!!d?.filing,onclick:()=>openFiles([f.name]),html:wait?'<span class="spin"></span>':icon("file")},el("span",{},el("b",{textContent:f.name.replace(/\.pdf$/i,"")}),el("small",{textContent:bad||[when(f.time*1000),size(f.bytes)].join(", ")})),wait||d?el("i",{textContent:wait?"wird geöffnet":d.filing?"wird abgelegt":"offen"}):el("span",{html:icon("right")})));
+    return el("li",{},el("button",{class:"open"+(bad?" bad":""),disabled:wait||!!d?.filing,onclick:()=>openFiles([f.name]),html:wait?'<span class="spin"></span>':icon("file")},el("span",{},el("b",{textContent:f.name.replace(/\.pdf$/i,"")}),el("small",{textContent:bad||[when(f.time*1000),size(f.bytes)].join(", ")})),wait||d?el("i",{textContent:wait?"wird geöffnet":d.filing?"wird abgelegt":"offen"}):el("span",{html:icon("right")})),inbox.replaced_to?el("button",{class:"del",html:icon("trash"),title:"Löschen","aria-label":`«${f.name}» löschen`,disabled:wait||!!d?.filing,onclick:()=>deleteFile(f.name)}):null);
   };
+  // Erledigtes bleibt bis Mitternacht an seinem Platz stehen, aber grau und durchgestrichen.
+  const past=x=>el("li",{class:"gone"},el("span",{html:icon(x.deleted?"trash":"check")}),el("span",{class:"what"},el("s",{textContent:x.from.replace(/\.pdf$/i,"")}),el("small",{textContent:x.deleted?`Gelöscht, liegt in «${esc(x.folder)}»`:`Abgelegt als «${x.name.replace(/\.pdf$/i,"")}» in ${esc(x.folder)}`})),x.deleted?el("button",{class:"link",textContent:"Zurückholen",onclick:()=>undelete(x.n)}):null);
+  const rows=[...(files||[]).map(f=>[f.time,row(f)]),...gone.map(x=>[x.time||x.at,past(x)])].sort((a,b)=>b[0]-a[0]).map(x=>x[1]);
   const list=el("section",{class:"letters"},el("div",{},el("h1",{textContent:inbox?.folder||"Eingang"}),
-    !files?el("p",{class:inbox?.error?"err":"busy",textContent:inbox?.error||"Der Eingang wird gelesen …"}):files.length?el("ul",{},...files.map(row)):el("p",{class:"none",textContent:"Hier liegen keine PDFs. Was die Bank oder sonst jemand schickt, kannst du in diesem Ordner sammeln und hier einordnen."})));
+    !files?el("p",{class:inbox?.error?"err":"busy",textContent:inbox?.error||"Der Eingang wird gelesen …"}):rows.length?el("ul",{},...rows):el("p",{class:"none",textContent:"Hier liegen keine PDFs. Was die Bank oder sonst jemand schickt, kannst du in diesem Ordner sammeln und hier einordnen."})));
   const panel=el("section",{class:"panel"},el("div",{class:"machine"},el("h1",{textContent:!files?"Eingang":plural(files.length,"PDF","PDFs")+" im Eingang"}),el("p",{textContent:"Benennen und am richtigen Ort ablegen."})),WIDE.matches?all:null,filedList(),
-    el("dl",{class:"facts"},...[["Digitale PDFs","Bleiben unverändert und werden nur umbenannt und verschoben."],["Scans ohne Text","Werden ausgerichtet und durchsuchbar gemacht."],...(inbox?.replaced_to?[["Originale",`Liegen danach in «${inbox.replaced_to}», falls die App das PDF neu schreiben musste.`]]:[])].map(([k,v])=>el("div",{},el("dt",{textContent:k}),el("dd",{textContent:v})))));
+    el("dl",{class:"facts"},...[["Digitale PDFs","Bleiben unverändert und werden nur umbenannt und verschoben."],["Scans","Werden ausgerichtet und durchsuchbar gemacht. Du kannst jederzeit zum Original wechseln."],...(inbox?.replaced_to?[["Originale",`Liegen danach in «${inbox.replaced_to}», falls die App das PDF neu schreiben musste.`]]:[])].map(([k,v])=>el("div",{},el("dt",{textContent:k}),el("dd",{textContent:v})))));
   $("#view").replaceChildren(el("div",{class:"start inbox"},list,panel));$(".start").scrollTop=top;
   const bar=$("#bar");bar.className=WIDE.matches?"":"go";bar.replaceChildren(...(WIDE.matches?[]:[all]));
 }
+async function deleteFile(name){
+  if(!await act({name},"api/inbox/delete"))return false;
+  const x=S.done.filter(x=>x.deleted&&x.from===name).pop();
+  note(`«${name.replace(/\.pdf$/i,"")}» ist gelöscht.`,x?{label:"Rückgängig",run:()=>undelete(x.n)}:null,true);return true;
+}
+const undelete=n=>act({n},"api/inbox/restore").then(ok=>{if(ok)readInbox()});
 function filedList(){
   const fresh=f=>S.filed.some(x=>x.name===f.name&&x.folder===f.folder);
   return S.history.length?el("section",{class:"filed"},el("h2",{textContent:"Zuletzt abgelegt"}),el("ul",{},...S.history.slice(0,WIDE.matches?6:4).map(f=>el("li",{class:fresh(f)?"new":"",html:icon(fresh(f)?"check":"file")},el("span",{},f.name.replace(/\.pdf$/,""),el("small",{textContent:esc(f.folder)}),el("small",{textContent:[f.time&&when(f.time),plural(f.pages,"Seite","Seiten"),f.bytes&&size(f.bytes)].filter(Boolean).join(", ")})))))):null;
@@ -343,26 +356,30 @@ function dragger(cell,handle,tap){
 }
 
 /* Betrachter mit Zoom ---------------------------------------------------- */
-function viewer(pids,z=1){
+function viewer(pids,z=1,words=null){
   const sheet=el("div",{class:"sheet"}),box=el("div",{class:"viewer",tabIndex:0});
-  const fill=()=>sheet.replaceChildren(...pids.map((pid,i)=>{const p=S.pages[pid],im=new Image(p.w,p.h);im.loading="lazy";im.alt=`Seite ${i+1}`;im.src=url(`api/page/${pid}.jpg?v=${p.v}`);return im}));
+  const fill=()=>sheet.replaceChildren(...pids.map((pid,i)=>{const p=S.pages[pid],im=new Image(p.w,p.h);im.loading="lazy";im.alt=`Seite ${i+1}`;im.src=url(`api/page/${pid}.jpg?v=${p.v}`);const leaf=el("div",{class:"leaf"},im);leaf.dataset.page=pid;if(words)words.attach(leaf,pid);return leaf}));
   const zoom=(n,x,y)=>{n=Math.min(5,Math.max(1,n));const r=box.getBoundingClientRect();x=(x??r.left+r.width/2)-r.left;y=(y??r.top+r.height/2)-r.top;const f=n/z,sx=(box.scrollLeft+x)*f-x,sy=(box.scrollTop+y)*f-y;box.zoom=z=n;sheet.style.width=z*100+"%";box.scrollLeft=sx;box.scrollTop=sy};
   let pinch=null,last=0;
   box.addEventListener("touchstart",e=>{if(e.touches.length===2)pinch={d:dist(e),z}},{passive:true});
   box.addEventListener("touchmove",e=>{if(pinch&&e.touches.length===2){e.preventDefault();zoom(pinch.z*dist(e)/pinch.d,(e.touches[0].clientX+e.touches[1].clientX)/2,(e.touches[0].clientY+e.touches[1].clientY)/2)}},{passive:false});
-  box.addEventListener("touchend",e=>{if(pinch){if(!e.touches.length)pinch=null;return}const t=e.changedTouches[0],now=Date.now();if(now-last<300){zoom(z>1.1?1:2.4,t.clientX,t.clientY);last=0}else last=now});
+  box.addEventListener("touchend",e=>{if(pinch){if(!e.touches.length)pinch=null;return}const t=e.changedTouches[0],now=Date.now();if(now-last<300){words?.undo();zoom(z>1.1?1:2.4,t.clientX,t.clientY);last=0}else last=now});
   box.addEventListener("wheel",e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();zoom(z*Math.exp(-e.deltaY/200),e.clientX,e.clientY)}},{passive:false});
   const dist=e=>Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
   box.append(sheet);box.zoom=z;sheet.style.width=z*100+"%";fill();
   // Farbe oder Schwarz-weiss: gilt für alle Seiten, die hier zu sehen sind.
-  const all=pids.map(p=>S.pages[p]),can=all.every(p=>p?.tidy&&!p.digital)&&!S.docs.find(d=>d.pages.includes(pids[0]))?.filing;
+  const all=pids.map(p=>S.pages[p]),idle=!S.docs.find(d=>d.pages.includes(pids[0]))?.filing,can=idle&&all.every(p=>p?.tidy&&!p.digital);
+  // Ein PDF aus dem Eingang: hergerichtete Fassung oder Original. Gespeichert wird, was gewählt ist.
+  const two=idle?pids.filter(p=>S.pages[p]?.both):[],wait=two.some(p=>!S.pages[p].tidy),scan=two.some(p=>S.pages[p].both==="scan");
+  const ver=(t,orig)=>{const on=two.every(p=>S.pages[p].orig===orig);return el("button",{type:"button",textContent:t,"aria-pressed":String(on),onclick:()=>on||act({op:"version",pages:two,orig})})};
   const pick=(t,grey)=>el("button",{type:"button",textContent:t,"aria-pressed":String(all.every(p=>p.grey===grey)),onclick:()=>{if(!all.every(p=>p.grey===grey))act({op:"grey",pages:pids,grey})}});
-  return[box,...(can?[el("div",{class:"tone",role:"group","aria-label":pids.length>1?"Farbe im ganzen Brief":"Farbe dieser Seite"},pick("Farbe",false),pick("Schwarz-weiss",true))]:[]),el("div",{class:"zoom"},el("button",{type:"button",textContent:"−","aria-label":"Kleiner",onclick:()=>zoom(z/1.5)}),el("button",{type:"button",textContent:"+","aria-label":"Grösser",onclick:()=>zoom(z*1.5)}))];
+  return[box,el("div",{class:"picks"},...(can?[el("div",{class:"tone",role:"group","aria-label":pids.length>1?"Farbe im ganzen Brief":"Farbe dieser Seite"},pick("Farbe",false),pick("Schwarz-weiss",true))]:[]),...(two.length?[el("div",{class:"tone version",role:"group","aria-label":"Fassung, die gespeichert wird"},ver(wait?"Wird ausgerichtet …":scan?"Ausgerichtet":"Mit Text",false),ver("Original",true))]:[])),el("div",{class:"zoom"},el("button",{type:"button",textContent:"−","aria-label":"Kleiner",onclick:()=>zoom(z/1.5)}),el("button",{type:"button",textContent:"+","aria-label":"Grösser",onclick:()=>zoom(z*1.5)}))];
 }
 /* Dieselbe Seite in neuer Fassung behält Zoom und Ausschnitt. */
-function putViewer(box,pids){
-  const old=$(".viewer",box),same=old&&box.dataset.of===pids.join(),at=same&&[old.scrollTop,old.scrollLeft],n=viewer(pids,same?old.zoom:1);
+function putViewer(box,pids,words){
+  const old=$(".viewer",box),same=old&&box.dataset.of===pids.join(),at=same&&[old.scrollTop,old.scrollLeft],n=viewer(pids,same?old.zoom:1,words);
   box.dataset.of=pids.join();box.replaceChildren(...n);if(at){n[0].scrollTop=at[0];n[0].scrollLeft=at[1]}
+  words?.paint();
 }
 const allPages=()=>S.docs.flatMap(d=>d.pages);
 const title=(d,pid)=>{const p=S.pages[pid];return`Seite ${d.pages.indexOf(pid)+1} von ${d.pages.length}${p.blank?", leer":""}${p.tidy?"":", wird ausgerichtet …"}`};
@@ -379,7 +396,7 @@ function openBig(pid){
   const paint=bigPaint=()=>{
     const d=S.docs.find(x=>x.pages.includes(pid));if(!d){const left=allPages();if(!left.length){dlg.close();return}return}
     $("h2",dlg).textContent=title(d,pid);const p=S.pages[pid];
-    if(shown!==pid+p.v+p.tidy){shown=pid+p.v+p.tidy;putViewer($(".pane",dlg),[pid])}
+    if(shown!==pid+p.v+p.tidy+p.orig){shown=pid+p.v+p.tidy+p.orig;putViewer($(".pane",dlg),[pid])}
     const all=allPages(),key=JSON.stringify([pid,all.indexOf(pid),all.length,d.filing,p.tidy]);if(key===tools)return;tools=key;
     $("footer",dlg).replaceChildren(...pageTools(pid,d,n=>{pid=n;paint()},()=>dlg.close()));
   };
@@ -394,7 +411,7 @@ function paintLook(scroll){
   if(!d){box.dataset.k="";$("header",box).replaceChildren();$(".pane",box).replaceChildren();return}
   const p=S.pages[look],all=allPages(),k=JSON.stringify([look,p.v,p.tidy,p.blank,d.pages.length,d.pages.indexOf(look),all.indexOf(look),all.length,d.filing,S.docs.length]);if(box.dataset.k===k)return;box.dataset.k=k;
   $("header",box).replaceChildren(el("h2",{textContent:(S.docs.length>1?`Brief ${S.docs.indexOf(d)+1}, `:"")+title(d,look)}),...pageTools(look,d,n=>{look=n;paintLook(true)}));
-  if(box.dataset.v!==look+p.v+p.tidy){box.dataset.v=look+p.v+p.tidy;putViewer($(".pane",box),[look])}
+  if(box.dataset.v!==look+p.v+p.tidy+p.orig){box.dataset.v=look+p.v+p.tidy+p.orig;putViewer($(".pane",box),[look])}
 }
 document.addEventListener("keydown",e=>{
   if(!S||mode!=="sort"||onStart()||document.querySelector("dialog[open]")||/^(INPUT|TEXTAREA)$/.test(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey)return;
@@ -464,23 +481,23 @@ let form=null;
 const labelled=t=>{const e=el("div",{class:"chips"});e.dataset.label=t;return e};
 const folderOf=d=>d.folder??d.hint?.folders[0]??(inInbox()?null:S.default_folder);
 function drawName(){
-  const d=S.docs.find(x=>x.id===current),sig="name"+current,pics=JSON.stringify(d.pages.map(p=>[p,S.pages[p].v,S.pages[p].tidy]));
+  const d=S.docs.find(x=>x.id===current),sig="name"+current,pics=JSON.stringify(d.pages.map(p=>[p,S.pages[p].v,S.pages[p].tidy,S.pages[p].orig]));
   // Die Seiten können sich noch ändern, während schon getippt wird. Das Feld bleibt dann stehen.
-  if(sig===drawn&&form.pics!==pics){form.pics=pics;putViewer($(".name .pane"),d.pages)}
+  if(sig===drawn&&form.pics!==pics){form.pics=pics;putViewer($(".name .pane"),d.pages,tapper)}
   if(sig!==drawn){
     drawn=sig;
     const input=el("input",{value:d.name,id:"nm",autocomplete:"off",spellcheck:true,enterKeyHint:"done",placeholder:"Datum Absender Dokumentart"});
-    form={id:d.id,input,pics,folder:folderOf(d),picked:d.folder!=null,chips:labelled("Datum"),parts:labelled("Absender und Art"),places:labelled("Andere Ordner"),err:el("div",{class:"err",role:"alert"}),go:el("button",{class:"main grow"}),path:el("span"),head:el("h2"),info:el("div",{class:"info"}),rail:el("nav",{class:"rail","aria-label":"Briefe"})};
+    form={id:d.id,input,pics,folder:folderOf(d),picked:d.folder!=null,chips:labelled("Datum"),parts:labelled("Vorschläge"),hint:el("p",{class:"howto",hidden:true},"Tipp: Wörter im Brief antippen, dann stehen sie im Namen. Gedrückt halten und ziehen nimmt ganze Sätze."),places:labelled("Andere Ordner"),err:el("div",{class:"err",role:"alert"}),go:el("button",{class:"main grow"}),path:el("span"),head:el("h2"),info:el("div",{class:"info"}),rail:el("nav",{class:"rail","aria-label":"Briefe"})};
     input.oninput=()=>{const at=input.selectionStart,c=input.value.replace(/[\\/:*?"<>|]/g,"-");if(c!==input.value){input.value=c;input.setSelectionRange(at,at)}paintForm();save()};
-    const f=el("form",{autocomplete:"off"},form.head,form.info,el("label",{class:"nm"},el("span",{class:"lbl",textContent:"Name"}),el("span",{class:"field"},input,".pdf")),el("div",{class:"sugg"},form.chips,form.parts),el("span",{class:"lab",textContent:"Ordner"}),
+    const f=el("form",{autocomplete:"off"},form.head,form.info,el("label",{class:"nm"},el("span",{class:"lbl",textContent:"Name"}),el("span",{class:"field"},input,".pdf")),form.hint,el("div",{class:"sugg"},form.chips,form.parts),el("span",{class:"lab",textContent:"Ordner"}),
       el("button",{type:"button",class:"folder",html:icon("folder"),"aria-label":"Ordner wählen",onclick:()=>pickFolder(form.folder)},form.path),form.places,form.err,
-      el("div",{class:"row"},inInbox()?el("button",{type:"button",textContent:"Überspringen",title:"Schliessen, die Datei bleibt im Eingang",onclick:skip}):el("button",{type:"button",textContent:"Zurück",onclick:()=>{save.now();mode="sort";drawn="";draw()}}),form.go));
+      el("div",{class:"row"},inInbox()&&d.original&&inbox?.replaced_to?el("button",{type:"button",class:"del",html:icon("trash"),title:"Datei löschen","aria-label":"Datei löschen",onclick:()=>{const next=S.docs.find(x=>x.id!==d.id&&!x.filing);clearTimeout(typing);if(next)current=next.id;deleteFile(d.original)}}):null,inInbox()?el("button",{type:"button",textContent:"Überspringen",title:"Schliessen, die Datei bleibt im Eingang",onclick:skip}):el("button",{type:"button",textContent:"Zurück",onclick:()=>{save.now();mode="sort";drawn="";draw()}}),form.go));
     // Mit der Bildschirmtastatur schliesst Enter zuerst nur die Tastatur, damit man den Ordner noch sieht.
     f.onsubmit=e=>{e.preventDefault();if(document.body.classList.contains("typing"))input.blur();else submit()};
     input.onfocus=()=>{if(NARROW.matches&&COARSE.matches){kb.on=true;fit();setTimeout(()=>{if(kb.on&&!kb.open)document.body.classList.add("above")},900)}};
     input.onblur=()=>{kb.on=false;document.body.classList.remove("above");fit()};
     kb.on=false;document.body.classList.remove("above");fit();
-    $("#view").replaceChildren(el("div",{class:"name"+(S.docs.length>1?" many":"")},form.rail,el("div",{class:"pane"}),f));putViewer($(".name .pane"),d.pages);$("#bar").replaceChildren();$("#bar").className="";
+    $("#view").replaceChildren(el("div",{class:"name"+(S.docs.length>1?" many":"")},form.rail,el("div",{class:"pane"}),f));putViewer($(".name .pane"),d.pages,tapper);$("#bar").replaceChildren();$("#bar").className="";
   }
   paintForm();
 }
@@ -488,6 +505,7 @@ function drawName(){
 $("#view").addEventListener("mousedown",e=>{if(document.body.classList.contains("typing")&&e.target!==form.input)e.preventDefault()});
 const esc_=x=>x.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),find=x=>new RegExp("(^|\\s)"+esc_(x)+"(?=\\s|$)","i");
 const has=(v,x)=>find(x).test(v),without=(v,x)=>v.replace(find(x),"").trimStart();
+const append=(v,x)=>(v.trimEnd()+" "+x).trimStart()+" ";
 const addSender=(v,x)=>{const m=v.match(/^(\d{4}(-\d{2}){0,2}\s*)?(.*)$/);return((m[1]||"").trimEnd()+" "+x+" "+m[3]).trimStart()};
 function paintForm(){
   const d=S.docs.find(x=>x.id===form.id);if(!d)return;
@@ -495,19 +513,22 @@ function paintForm(){
   form.head.replaceChildren(S.docs.length>1?`Brief ${n} von ${S.docs.length}`:"Brief benennen",el("small",{textContent:plural(d.pages.length,"Seite","Seiten")}));
   const rk=JSON.stringify([S.docs.map(x=>[x.id,x.name,x.filing,x.error,x.pages[0],S.pages[x.pages[0]].v]),current]);
   if(form.rail.dataset.k!==rk){form.rail.dataset.k=rk;$(".name").classList.toggle("many",S.docs.length>1);form.rail.replaceChildren(...S.docs.map((x,i)=>{const im=new Image();im.alt="";im.src=thumb(x.pages[0]).src;const b=el("button",{type:"button",onclick:()=>{save.now();current=x.id;drawn="";draw()}},im,el("span",{},x.name||x.original?.replace(/\.pdf$/i,"")||`Brief ${i+1}`,el("small",{textContent:x.filing?" wird abgelegt …":x.error?" nicht abgelegt":""})));if(x.id===current)b.setAttribute("aria-current","true");return b}))}
-  const reading=d.pages.some(p=>["wait","run"].includes(S.pages[p].ocr)),key=JSON.stringify([d.dates,reading,v.slice(0,10)]);
-  if(form.chips.dataset.k!==key){form.chips.dataset.k=key;form.chips.replaceChildren(...d.dates.map(x=>el("button",{type:"button",textContent:x,"aria-pressed":String(v.startsWith(x)),onclick:()=>{form.input.value=(x+" "+form.input.value.replace(/^\d{4}-\d{2}(-\d{2})?\s*/,"")).trimEnd()+" ";form.input.focus();paintForm();save()}})),...(reading?[el("span",{class:"busy",textContent:"Text wird erkannt …"})]:d.dates.length?[]:[el("span",{textContent:"Kein Datum im Text gefunden"})]))}
-  // Absender und Dokumentart zum Antippen. Nochmals antippen nimmt sie wieder heraus.
-  const h=d.hint,parts=h?[h.sender,...h.kinds].filter(Boolean):[],tk=JSON.stringify([parts,v]);
-  if(form.parts.dataset.k!==tk){form.parts.dataset.k=tk;form.parts.hidden=!parts.length;form.parts.replaceChildren(...parts.map((x,i)=>{const on=has(v,x);return el("button",{type:"button",class:"hint",textContent:x,"aria-pressed":String(on),onclick:()=>{form.input.value=on?without(form.input.value,x):i===0&&h.sender?addSender(form.input.value,x):(form.input.value.trimEnd()+" "+x).trimStart()+" ";form.input.focus();paintForm();save()}})}))}
+  const mine=taken.get(d.id)||[],uniq=a=>a.filter((x,i)=>x&&a.findIndex(y=>y.toLowerCase()===x.toLowerCase())===i);
+  // Steht ein Datum im Namen, braucht es die anderen nicht mehr. Ist es wieder weg, sind alle zurück.
+  const dates=uniq([...d.dates,...mine.filter(r=>r.date).map(r=>r.date)]),dated=/^\d{4}-\d{2}-\d{2}(?!\d)/.test(v),offer=dated?dates.filter(x=>v.startsWith(x)):dates;
+  const reading=d.pages.some(p=>["wait","run"].includes(S.pages[p].ocr)),key=JSON.stringify([offer,reading,dated]);
+  if(form.chips.dataset.k!==key){form.chips.dataset.k=key;form.chips.hidden=dated&&!offer.length;form.chips.replaceChildren(...offer.map(x=>el("button",{type:"button",textContent:x,"aria-pressed":String(dated),title:dated?"Datum wieder herausnehmen":"",onclick:()=>{const rest=form.input.value.replace(/^\d{4}-\d{2}(-\d{2})?\s*/,"");form.input.value=dated?rest:(x+" "+rest).trimEnd()+" ";form.input.focus();paintForm();save()}})),...(dated?[]:reading?[el("span",{class:"busy",textContent:"Text wird erkannt …"})]:dates.length?[]:[el("span",{textContent:"Kein Datum im Text gefunden"})]))}
+  // Absender, Dokumentart und im Brief Angetipptes. Nochmals antippen nimmt es wieder heraus.
+  const h=d.hint,parts=uniq([...mine.filter(r=>!r.date).map(r=>r.text).reverse(),...(h?[h.sender,...h.kinds]:[])]),tk=JSON.stringify([parts,v]);
+  if(form.parts.dataset.k!==tk){form.parts.dataset.k=tk;form.parts.hidden=!parts.length;form.parts.replaceChildren(...parts.map(x=>{const on=has(v,x);return el("button",{type:"button",class:"hint",textContent:x,"aria-pressed":String(on),onclick:()=>{form.input.value=on?without(form.input.value,x):x===h?.sender?addSender(form.input.value,x):append(form.input.value,x);form.input.focus();paintForm();save()}})}))}
+  form.hint.hidden=!!mem("tapped","");
   // Solange niemand selbst gewählt hat, folgt der Ordner dem Vorschlag.
   if(!form.picked&&!d.filing)form.folder=folderOf(d);
   form.path.textContent=form.folder==null?"Ordner wählen":esc(form.folder);form.path.className=form.folder==null?"ask":"";
-  const ik=JSON.stringify([d.original,d.untouched,v]);
+  const two=d.pages.map(p=>S.pages[p]).filter(p=>p?.both),asOrig=two.length&&two.every(p=>p.orig),ik=JSON.stringify([d.original,d.untouched,v,two.map(p=>[p.orig,p.text])]);
   if(inInbox()&&form.info.dataset.k!==ik){form.info.dataset.k=ik;const old=d.original?.replace(/\.pdf$/i,"");form.info.replaceChildren(
     ...(old&&old!==v.trim()?[el("p",{},"Bisher: ",el("button",{type:"button",class:"link",title:"Diesen Namen übernehmen",textContent:old,onclick:()=>{form.input.value=old;paintForm();save()}}))]:[]),
-    el("p",{textContent:d.untouched?"Bleibt unverändert, wird nur umbenannt und verschoben.":d.pages.every(p=>S.pages[p]?.digital)?"Wird neu gespeichert. Das Aussehen bleibt, der Text wird durchsuchbar, falls er es noch nicht war.":"Wird neu gespeichert, mit ausgerichteten Seiten und Text."}),
-    ...(!d.untouched&&d.original?[el("button",{type:"button",class:"link",textContent:"Lieber das Original behalten",onclick:()=>openFiles([d.original],true)})]:[]))}
+    el("p",{textContent:(d.untouched?"Bleibt unverändert, wird nur umbenannt und verschoben.":d.pages.every(p=>S.pages[p]?.digital)?"Wird neu zusammengesetzt, die Seiten bleiben gleich.":two.some(p=>p.orig)?"Wird neu gespeichert, einzelne Seiten als Original.":two.some(p=>p.both==="scan")?"Wird ausgerichtet und durchsuchbar gespeichert.":"Wird durchsuchbar gespeichert, das Aussehen bleibt.")+(asOrig?two.every(p=>p.text)?" Der Text ist durchsuchbar.":" Ohne durchsuchbaren Text.":"")}))}
   const good=h?h.folders:[],places=[...new Set([...good,...(inInbox()?[]:[S.default_folder]),...S.recent])].filter(x=>x!=null&&x!==form.folder&&!(inInbox()&&x===S.default_folder)).slice(0,7),pk=JSON.stringify([places,good]);
   if(form.places.dataset.k!==pk){form.places.dataset.k=pk;form.places.hidden=!places.length;form.places.replaceChildren(...places.map(x=>el("button",{type:"button",textContent:x?x.split("/").pop():"OneDrive",title:esc(x),class:good.includes(x)?"hint":"",onclick:()=>{form.folder=x;form.picked=true;paintForm();save.now()}})))}
   const ek=(d.error||"")+(d.suggest||"");
@@ -515,6 +536,110 @@ function paintForm(){
   form.input.disabled=d.filing;form.go.disabled=d.filing||!v.trim()||form.folder==null;
   form.go.textContent=d.filing?(reading?"Text wird noch erkannt …":"Wird abgelegt …"):"Ablegen";
 }
+/* Wörter im Brief antippen: ein Tipp nimmt ein Wort, Halten eine Zeile, Ziehen einen ganzen Satz. */
+const taken=new Map(),pageWords=new Map();
+const wordKey=pid=>pid+"/"+S.pages[pid].v+"/"+S.pages[pid].orig+"/"+S.pages[pid].ocr;
+function wordsOf(pid){
+  const k=wordKey(pid);
+  if(!pageWords.has(k)){const q=call(`api/page/${pid}/words`).then(r=>{if(!r.ready)pageWords.delete(k);else q.list=r.words;return r}).catch(()=>{pageWords.delete(k);return{ready:false,words:[]}});pageWords.set(k,q)}
+  return pageWords.get(k);
+}
+const MONTHS=["jan","feb","m[aä]r|mrz","apr","ma[iy]|mag","jun|jui?n|giu","jul|juil|lug","aug|ao[uû]|ago","sep|set","o[kct]t","nov","de[zc]|d[eé]c|dic"];
+function isoDate(t){
+  t=t.replace(/^[^\d]{0,2}(?=\d)/,"").replace(/[,;.)]+$/,"");let m,y,mo,d;
+  if(m=t.match(/^(\d{4})-(\d{2})-(\d{2})$/))[,y,mo,d]=m;
+  else if(m=t.match(/^(\d{1,2})[./]\s?(\d{1,2})[./]\s?(\d{4}|\d{2})$/))[,d,mo,y]=m;
+  else if(m=t.match(/^(\d{1,2})(?:\.|er)?\s*([a-zäéû]{3,9})\.?\s*(\d{4})$/i)){d=m[1];y=m[3];mo=MONTHS.findIndex(r=>new RegExp("^("+r+")","i").test(m[2]))+1}
+  else return null;
+  y=+y<100?2000+ +y:+y;mo=+mo;d=+d;const x=new Date(Date.UTC(y,mo-1,d));
+  return y>1900&&y<2100&&x.getUTCMonth()===mo-1&&x.getUTCDate()===d?x.toISOString().slice(0,10):null;
+}
+const tapper={
+  before:null,
+  /* Was im Namen steht, zu den Wörtern i bis j */
+  range(list,i,j){
+    const raw=list.slice(i,j+1).map(w=>w[4]).join(" "),date=isoDate(raw);
+    return{i,j,date,text:raw.replace(/[\\/:*?"<>|]/g,"-").replace(/^[^\p{L}\p{N}+]+|[^\p{L}\p{N})%+]+$/gu,"").replace(/^([^(]*)\)$/,"$1").replace(/\s+/g," ").slice(0,120)};
+  },
+  drop(r){form.input.value=r.date?form.input.value.replace(new RegExp("^"+r.date+"\\s*"),""):without(form.input.value,r.text)},
+  async take(pid,i,j,single){
+    const list=pageWords.get(wordKey(pid))?.list;if(!list||!form||S.docs.find(d=>d.id===form.id)?.filing)return;
+    const all=taken.get(form.id)||[],v=wordKey(pid),here=r=>r.pid===pid&&r.v===v;
+    this.before={id:form.id,all:[...all],value:form.input.value};
+    let keepers=all;
+    if(single){
+      const on=all.find(r=>here(r)&&i>=r.i&&i<=r.j);
+      if(on){this.drop(on);this.done(all.filter(r=>r!==on));return}
+      // Ein Teil eines Datums meint das ganze Datum.
+      for(const[a,b]of[[i-2,i],[i-1,i+1],[i,i+2],[i-1,i],[i,i+1]])if(a>=0&&b<list.length&&list[a][5]===list[b][5]&&isoDate(list.slice(a,b+1).map(w=>w[4]).join(" "))){i=a;j=b;break}
+      // Direkt daneben: gehört zusammen.
+      const by=all.find(r=>here(r)&&!r.date&&(r.j===i-1||r.i===j+1));
+      if(by&&!this.range(list,i,j).date&&has(form.input.value,by.text)){
+        const r={...this.range(list,Math.min(i,by.i),Math.max(j,by.j)),pid,v};
+        form.input.value=form.input.value.replace(find(by.text),(m,a)=>a+r.text);this.done([...all.filter(x=>x!==by),r]);return;
+      }
+    }else{keepers=all.filter(r=>!(here(r)&&r.i<=j&&r.j>=i));all.filter(r=>!keepers.includes(r)).forEach(r=>this.drop(r))}
+    const r={...this.range(list,i,j),pid,v};if(!r.date&&!r.text)return;
+    if(r.date){keepers=keepers.filter(x=>x.date!==r.date);form.input.value=(r.date+" "+form.input.value.replace(/^\d{4}-\d{2}(-\d{2})?\s*/,"")).trimEnd()+" "}
+    else if(!has(form.input.value,r.text))form.input.value=append(form.input.value,r.text);
+    this.done([...keepers,r]);
+  },
+  done(all){taken.set(form.id,all.slice(-12));keep("tapped","1");paintForm();this.paint();save();const n=form.input;n.scrollLeft=n.scrollWidth},
+  /* Zweimal tippen heisst vergrössern. Dann war der erste Tipp kein Wort. */
+  undo(){this.quiet=Date.now()+450;const b=this.before;if(b&&form?.id===b.id&&Date.now()-this.at<450){taken.set(b.id,b.all);form.input.value=b.value;paintForm();this.paint();save()}this.before=null},
+  marks(leaf,pid,i,j,cls){
+    const list=pageWords.get(wordKey(pid))?.list||[],lines=new Map();
+    for(const w of list.slice(i,j+1)){const b=lines.get(w[5]);if(b){b[0]=Math.min(b[0],w[0]);b[1]=Math.min(b[1],w[1]);b[2]=Math.max(b[2],w[2]);b[3]=Math.max(b[3],w[3])}else lines.set(w[5],w.slice(0,4))}
+    for(const[x0,y0,x1,y1]of lines.values()){const m=el("i",{class:cls});Object.assign(m.style,{left:x0*100+"%",top:y0*100+"%",width:(x1-x0)*100+"%",height:(y1-y0)*100+"%"});leaf.append(m)}
+  },
+  paint(){
+    document.querySelectorAll(".name .leaf").forEach(leaf=>{const pid=leaf.dataset.page;if(!S.pages[pid])return;leaf.querySelectorAll(".on").forEach(m=>m.remove());for(const r of taken.get(form?.id)||[])if(r.pid===pid&&r.v===wordKey(pid)&&(r.date?form.input.value.startsWith(r.date):has(form.input.value,r.text)))this.marks(leaf,pid,r.i,r.j,"on")});
+  },
+  attach(leaf,pid){
+    let s=null;
+    const list=()=>pageWords.get(wordKey(pid))?.list;
+    const hit=(e,far)=>{
+      const r=leaf.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height,tall=r.height/r.width;let best=far?9:e.pointerType==="mouse"?.006:.016,at=-1;
+      (list()||[]).forEach((w,i)=>{const d=Math.hypot(Math.max(w[0]-x,0,x-w[2]),Math.max(w[1]-y,0,y-w[3])*tall*(far?3:1));if(d<best){best=d;at=i}});return at;
+    };
+    const hover=(a,b)=>{leaf.querySelectorAll(".hov").forEach(m=>m.remove());if(a>=0)this.marks(leaf,pid,Math.min(a,b),Math.max(a,b),"hov")};
+    const end=()=>{if(s){clearTimeout(s.timer);s=null}hover(-1)};
+    const ready=()=>S.pages[pid]&&wordsOf(pid);
+    leaf.addEventListener("pointerenter",ready);
+    leaf.addEventListener("pointerdown",async e=>{
+      if(e.button||!e.isPrimary){end();return}
+      const mouse=e.pointerType==="mouse",ev={clientX:e.clientX,clientY:e.clientY,pointerType:e.pointerType};
+      const me=s={id:e.pointerId,x:e.clientX,y:e.clientY,on:mouse,a:-1,b:-1};
+      if(!list())await ready();
+      if(s!==me)return;
+      me.a=me.b=hit(ev);
+      if(!mouse&&me.a>=0)me.timer=setTimeout(()=>{if(s!==me)return;const l=list();me.on=me.line=true;while(me.a>0&&l[me.a-1][5]===l[me.a][5])me.a--;while(me.b<l.length-1&&l[me.b+1][5]===l[me.b][5])me.b++;me.from=[me.a,me.b];hover(me.a,me.b);navigator.vibrate?.(12)},380);
+    });
+    leaf.addEventListener("pointermove",e=>{
+      if(!s){if(e.pointerType==="mouse"){const i=hit(e);leaf.classList.toggle("word",i>=0);if(leaf.hov!==i){leaf.hov=i;hover(i,i)}}return}
+      if(e.pointerId!==s.id||!s.drag&&Math.hypot(e.clientX-s.x,e.clientY-s.y)<7)return;
+      if(!s.on||s.a<0){end();return}
+      s.drag=true;const i=hit(e,true);if(i<0)return;
+      if(s.line){s.first??=hit({clientX:s.x,clientY:s.y},true);[s.a,s.b]=[s.first,i]}else s.b=i;
+      hover(s.a,s.b);
+    });
+    leaf.addEventListener("pointerup",e=>{
+      if(!s||e.pointerId!==s.id)return;
+      if(s.on&&s.a>=0&&(s.drag||s.line)){this.take(pid,Math.min(s.a,s.b),Math.max(s.a,s.b),false);leaf.quiet=Date.now()+400}
+      end();
+    });
+    leaf.addEventListener("pointercancel",end);leaf.addEventListener("pointerleave",()=>{if(!s){leaf.hov=-1;hover(-1)}});
+    leaf.addEventListener("touchmove",e=>{if(s?.on&&e.cancelable)e.preventDefault()},{passive:false});
+    leaf.addEventListener("contextmenu",e=>{if(COARSE.matches)e.preventDefault()});
+    leaf.addEventListener("click",async e=>{
+      if(Date.now()<(leaf.quiet||0)||Date.now()<(this.quiet||0))return;
+      this.at=Date.now();const ev={clientX:e.clientX,clientY:e.clientY,pointerType:e.pointerType},r=await ready();if(!r)return;
+      if(Date.now()<(this.quiet||0))return;
+      if(!r.ready){note("Der Text dieser Seite wird noch erkannt.",null,true);return}
+      if(!r.words.length){note(S.pages[pid].both&&S.pages[pid].orig?"Das Original hat keinen Text. Wechsle auf die andere Fassung, um Wörter anzutippen.":"Auf dieser Seite gibt es keinen Text.",null,true);return}
+      const i=hit(ev);if(i>=0){this.at=Date.now();this.take(pid,i,i,true)}
+    });
+  }};
 let typing;
 function save(){clearTimeout(typing);typing=setTimeout(save.now,600)}
 save.now=()=>{clearTimeout(typing);const d=S.docs.find(x=>x.id===form?.id);if(d&&!d.filing&&(d.name!==form.input.value||form.picked&&d.folder!==form.folder||d.error))call("api/op",{op:"edit",doc:form.id,name:form.input.value,...(form.picked?{folder:form.folder}:{})}).then(s=>{S=s;if(mode==="name")paintForm()}).catch(()=>{})};
