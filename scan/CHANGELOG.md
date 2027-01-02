@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.9.1
+
+- Ein Ordner wie «Steuern 2024» wird für Briefe aus anderen Jahren nicht mehr vorgewählt, wenn es einen passenderen gibt
+
 ## 1.9.0
 
 - Erledigte PDFs bleiben im Eingang bis Mitternacht sichtbar, aber grau und durchgestrichen, mit neuem Namen und Ordner

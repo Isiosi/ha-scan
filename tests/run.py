@@ -291,6 +291,10 @@ def suggestions():
     go = lambda t, d="", mem=(): suggest.suggest(names, t, d, mem)  # noqa: E731
     h = go("LUETHY AG\nwww.luethy.ch\n" + to + "Rechnung\nFreundliche Grüsse\nLüthy AG")
     ok("Umlaute egal, Adresse entscheidet den Ordner", (h["sender"], h["folders"][0], h["kinds"][0]) == ("Lüthy", "W/Talweg 5", "Rechnung"))
+    other = suggest.Names([("Steuern 2024/Versicherung", "2024-12-01 Muster Steuerbescheinigung.pdf"), ("Steuern 2024/Versicherung", "2024-12-02 Muster Police.pdf"),
+                           ("Vorsorge/Muster", "2025-05-01 Muster Antrag.pdf")])
+    h = suggest.suggest(other, "Muster Versicherung AG\nwww.muster.ch\nVersicherung\n" + to + "Police\nMuster Versicherung AG", "2026-12-11")
+    ok("Steuerordner eines anderen Jahres kommt zuletzt", h["folders"][0] == "Vorsorge/Muster")
     fund = "Vorsorgestiftung Film und Ton\nwww.kvb-stiftung.ch\n" + to + "Vorsorgeausweis"
     ok("«Film» allein ist kein Absender", go("Stiftung Film und Ton\n" + to)["sender"] != "Film")
     mem = [suggest.learn("2024-01-02 KVB Vorsorgeausweis.pdf", "Mail info@traeger.ch\nCHE-123.456.789 MWST")]

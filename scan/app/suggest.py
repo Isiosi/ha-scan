@@ -164,6 +164,15 @@ def folders(names, key, kind, text, date="", limit=3):
         score[r["folder"]] += 1 + 2.5 * bool(kind and fold(kind) in r["key"]) + 1.5 * (r["date"] == newest)
     for f in score:
         score[f] += 6 * any(len(w) > 6 and w not in key and w in have for w in map(fold, words(f.split("/")[-1])))
+    if date[:4].isdigit():
+        # «Steuern 2024/Versicherung» ist für einen Brief von 2026 kaum richtig, ausser es gibt ihn auch für 2026.
+        year = int(date[:4])
+        fits = {year, year - 1} if date[5:7] in ("01", "02", "03") else {year}
+        for f in score:
+            found = {int(y) for y in re.findall(r"(?<!\d)20\d\d(?!\d)", f)}
+            sibling = re.sub(r"20\d\d$", "", f)
+            if found and not found & fits and not (sibling != f and any(sibling + str(y) in names.all_folders for y in fits)):
+                score[f] *= .2
     out = []
     for f, _ in score.most_common(limit):
         # «Steuern 2025»: Gibt es den Ordner auch für das Jahr des Briefes, kommt der zuerst.
