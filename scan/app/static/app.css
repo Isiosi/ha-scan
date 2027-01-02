@@ -195,7 +195,8 @@ button.link{border:0;background:none;padding:0;min-height:0;color:var(--accent);
 
 /* Seite gross */
 .pane{position:relative;min-height:0}
-.viewer{overflow:auto;background:var(--glass);min-height:0;height:100%;overscroll-behavior:contain}
+.viewer{position:relative;overflow:auto;background:var(--glass);min-height:0;height:100%;overscroll-behavior:contain}
+.viewer.swiping{overflow-x:hidden}.viewer .peek{position:absolute;left:0}
 .viewer .sheet{margin:0 auto;padding:16px;width:100%;display:grid;gap:16px}
 .viewer img{width:100%;height:auto;display:block;background:#fff;box-shadow:var(--lift)}
 .zoom{position:absolute;right:16px;bottom:16px;display:flex;box-shadow:var(--lift);border-radius:var(--r)}

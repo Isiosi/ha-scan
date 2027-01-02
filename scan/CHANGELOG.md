@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.11.0
+
+- In der grossen Ansicht blättert Wischen nach links und rechts zwischen den Seiten, mit Tastatur auch die Pfeiltasten. Ist die Seite vergrössert, verschiebt Wischen wie bisher den Ausschnitt
+
 ## 1.10.0
 
 - «Wie eingescannt» beim Ordnen stellt die Reihenfolge her, in der die Seiten aus dem Scanner kamen. Wahlweise alles in einem Stapel, oder die Briefe bleiben und nur ihre Seiten werden sortiert. Das gilt auch für Stapel, die vor dem Update gescannt wurden
