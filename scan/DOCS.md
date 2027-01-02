@@ -10,6 +10,8 @@ Jede Seite wird automatisch ausgerichtet und zugeschnitten. Passt das einmal nic
 
 Auf dem Computer erscheint die angeklickte Seite rechts gross. Die Pfeiltasten blättern, Entf löscht, Esc hebt eine Auswahl auf.
 
+Ob eine Seite farbig oder schwarz-weiss ist, erkennt die App selbst. Schon ein kleiner Stempel oder eine blaue Unterschrift zählt als Farbe. Unten links im Bild lässt es sich umschalten.
+
 Ein angefangener Stapel bleibt erhalten, auch wenn Home Assistant neu startet. Er gehört nicht zu den Home-Assistant-Backups.
 
 ## Konfiguration

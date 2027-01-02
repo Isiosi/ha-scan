@@ -6,8 +6,8 @@ const ICON={
  move:'<path d="M4 7h9M4 12h6M4 17h9M15 9l4 3-4 3M19 12h-6"/>',plus:'<path d="M6 3h8l4 4v14H6ZM12 10v6M9 13h6"/>',
  left:'<path d="m14 6-6 6 6 6"/>',right:'<path d="m10 6 6 6-6 6"/>',
  rotl:'<path d="M4 4v5h5M4.500 9A8 8 0 1 1 4 13"/>',rotr:'<path d="M20 4v5h-5M19.500 9A8 8 0 1 0 20 13"/>',
- power:'<path d="M12 3v8M6.500 6.500a8 8 0 1 0 11 0"/>',sheet:'<path d="M7 11V3h10v8M4 11h16v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2ZM8 15.500h8"/>',
- plus:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM12 10.500v5M9.500 13h5"/>',down:'<path d="m9 6 6 6-6 6"/>',zoom:'<path d="M10.500 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13ZM15.500 15.500 21 21M8 10.500h5M10.500 8v5"/>',
+ tone:'<path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 3v18M12 7.500h7.500M12 12h9M12 16.500h7.500"/>',power:'<path d="M12 3v8M6.500 6.500a8 8 0 1 0 11 0"/>',sheet:'<path d="M7 11V3h10v8M4 11h16v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2ZM8 15.500h8"/>',
+ newfolder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM12 10.500v5M9.500 13h5"/>',down:'<path d="m9 6 6 6-6 6"/>',zoom:'<path d="M10.500 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13ZM15.500 15.500 21 21M8 10.500h5M10.500 8v5"/>',
  file:'<path d="M6 3h8l4 4v14H6ZM14 3v4h4"/>',trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>'};
 const icon=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
 const $=(s,r=document)=>r.querySelector(s);
@@ -22,7 +22,7 @@ const sel=new Set();let bigPaint=null;
 let S=null,mode="sort",current=null,drawn="",status=null,sys=null,look=null,dragging=false,timer=null;
 const mem=(k,d)=>{try{return localStorage.getItem("scan-"+k)??d}catch{return d}};
 const keep=(k,v)=>{try{localStorage.setItem("scan-"+k,v)}catch{}};
-const pref={mode:mem("mode","duplex"),color:mem("color","1")==="1",twice:false};
+const pref={mode:mem("mode","duplex"),twice:false};
 
 async function call(path,body){
   const r=await fetch(path,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
@@ -94,15 +94,13 @@ const LETTER=(()=>{const line=(x,y,w)=>`M${x} ${y}h${w}`,text=(y,n)=>Array.from(
 const TILE={
  duplex:'<path class="p" d="M33 7h20v29H33z" transform="rotate(7 43 21)"/><path class="p" d="M8 8h20v29H8z"/><path class="l" d="M12 15h12M12 20h12M12 25h8M37 16l11 1M36 21l11 1M36 26l8 1"/><path class="a" d="M17 42c7 4 20 4 27-1m0 0-5 0m5 0-1 4"/>',
  simplex:'<path class="p" d="M20 5h20v29H20z"/><path class="l" d="M24 12h12M24 17h12M24 22h12M24 27h7"/><path class="a" d="M30 37v7m0 0-3-3m3 3 3-3"/>',
- platen:'<path class="g" d="M6 30h48v9H6z"/><path class="p" d="M16 24h24v6H16z"/><path class="a" d="M7 28 50 6"/><path class="l" d="M12 35h36"/>',
- color:'<path class="p" d="M19 4h22v32H19z"/><path d="M23 9h14v10H23z" fill="#2f6fb5"/><path d="M23 19h7v8h-7z" fill="#e7a52c"/><path d="M30 19h7v8h-7z" fill="#d9482b"/><path class="l" d="M23 31h11"/>',
- gray:'<path class="p" d="M19 4h22v32H19z"/><path d="M23 9h14v10H23z" fill="#6f7c80"/><path d="M23 19h7v8h-7z" fill="#b4bfc1"/><path d="M30 19h7v8h-7z" fill="#8c999c"/><path class="l" d="M23 31h11"/>'};
+ platen:'<path class="g" d="M6 30h48v9H6z"/><path class="p" d="M16 24h24v6H16z"/><path class="a" d="M7 28 50 6"/><path class="l" d="M12 35h36"/>'};
 function tiles(label,options,value,pick){
   return el("div",{class:"group",role:"group","aria-label":label},el("span",{textContent:label}),el("div",{class:"tiles"+(options.length===2?" two":"")},...options.map(([v,t,i])=>el("button",{type:"button",html:`<svg viewBox="0 0 60 46" aria-hidden="true">${TILE[i]}</svg>`,"aria-pressed":String(v===value),onclick:()=>pick(v)},el("span",{textContent:t})))));
 }
 const twoPass=()=>pref.mode==="duplex"&&pref.twice;
-function scanBody(){return{source:pref.mode==="platen"?"platen":"feeder",duplex:pref.mode==="duplex",color:pref.color,...(twoPass()?{side:"front"}:{})}}
-function scanBacks(){note();act({source:"feeder",color:pref.color,side:"back"},"api/scan")}
+function scanBody(){return{source:pref.mode==="platen"?"platen":"feeder",duplex:pref.mode==="duplex",...(twoPass()?{side:"front"}:{})}}
+function scanBacks(){note();act({source:"feeder",side:"back"},"api/scan")}
 // Zwei Durchgänge gelten nur für einen Stapel, sonst bleibt die seltene Einstellung unbemerkt an.
 async function startScan(){note();const b=scanBody();if(await act(b,"api/scan"))pref.twice=false}
 let moreOpen=false;
@@ -110,8 +108,7 @@ function choices(redraw){
   const two=el("input",{type:"checkbox",checked:pref.twice,onchange:e=>{pref.twice=e.target.checked;if(pref.twice){pref.mode="duplex";keep("mode","duplex")}redraw()}});
   const d=el("details",{class:"more"},el("summary",{html:icon("down")},"Weitere Optionen"),el("label",{class:"opt"},two,el("span",{},"Beidseitig in zwei Durchgängen",el("small",{textContent:"Erst alle Vorderseiten, dann alle Rückseiten. Braucht es nur, wenn etwas bis ganz an den unteren Rand gedruckt ist."}))));
   d.open=moreOpen||pref.twice;d.ontoggle=()=>{moreOpen=d.open};
-  return[tiles("Papier",[["duplex","Beidseitig","duplex"],["simplex","Einseitig","simplex"],["platen","Flachbett","platen"]],pref.mode,v=>{pref.mode=v;keep("mode",v);if(v!=="duplex")pref.twice=false;redraw()}),
-    tiles("Farbe",[[true,"Farbe","color"],[false,"Graustufen","gray"]],pref.color,v=>{pref.color=v;keep("color",v?"1":"0");redraw()}),d];
+  return[tiles("Papier",[["duplex","Beidseitig","duplex"],["simplex","Einseitig","simplex"],["platen","Flachbett","platen"]],pref.mode,v=>{pref.mode=v;keep("mode",v);if(v!=="duplex")pref.twice=false;redraw()}),d];
 }
 const goButton=f=>{const b=el("button",{class:"main scan-go",textContent:scanLabel(),onclick:f});b.dataset.label=scanLabel();return b};
 const scanLabel=()=>twoPass()?"Vorderseiten scannen":"Scannen";
@@ -138,7 +135,7 @@ function paintStatus(){
   const m=$(".machine"),bed=$(".bed");if(!bed)return;
   if(m){$("h1",m).textContent=status?.name||"Scanner"}
   const ready=status?.ok&&(pref.mode==="platen"||status.paper),run=S.scan.running;
-  bed.className=["bed",pref.mode,pref.color?"":"gray",run?"scanning":ready?"ready":"nopaper",status&&!status.ok?"off":""].join(" ");
+  bed.className=["bed",pref.mode,run?"scanning":ready?"ready":"nopaper",status&&!status.ok?"off":""].join(" ");
   const[a,b]=caption();$(".cap strong").textContent=a;$(".cap span").textContent=b;
 }
 const size=b=>b>=1e12?(b/1e12).toFixed(1).replace(".",",")+" TB":b>=1e9?Math.round(b/1e9)+" GB":b>=1e6?(b/1e6).toFixed(1).replace(".",",")+" MB":Math.max(1,Math.round(b/1e3))+" KB";
@@ -157,7 +154,7 @@ function drawStart(){
   if(sys){
     facts.push(["Ablage",sys.nas.ok?`NAS ist verbunden${sys.nas.free?`, ${size(sys.nas.free)} frei`:""}`:sys.nas.error]);
     if(sys.learned?.files)facts.push(["Vorschläge",`Gelernt aus ${sys.learned.files} Dateinamen`]);
-    facts.push(["Qualität",`${sys.dpi} dpi, mit durchsuchbarem Text`]);
+    facts.push(["Qualität",`${sys.dpi} dpi, mit durchsuchbarem Text`],["Farbe","Wird für jede Seite erkannt, umschaltbar"]);
     if(sys.address)facts.push(["Scanner",sys.address]);
   }
   const panel=el("section",{class:"panel"},el("div",{class:"machine"},el("h1"),el("div",{class:"sensors",role:"status"})),...(run?[]:choices(redraw)),
@@ -216,8 +213,8 @@ function drawSort(){
   const bar=$("#bar"),blanks=S.docs.filter(d=>!d.filing).flatMap(d=>d.pages.filter(p=>S.pages[p].blank));
   bar.className=sel.size?"tools":"";
   if(sel.size){
-    const tool=(i,l,f,c)=>el("button",{class:c||"",html:icon(i),onclick:f},el("span",{textContent:l}));
-    bar.replaceChildren(tool("rotr","Drehen",()=>withSel({op:"rotate",degrees:90})),tool("move","Verschieben",moveTo),
+    const grey=[...sel].every(p=>S.pages[p]?.grey),tool=(i,l,f,c)=>el("button",{class:c||"",html:icon(i),onclick:f},el("span",{textContent:l}));
+    bar.replaceChildren(tool("rotr","Drehen",()=>withSel({op:"rotate",degrees:90})),tool("tone",grey?"Farbig":"S/W",()=>withSel({op:"grey",grey:!grey})),tool("move","Verschieben",moveTo),
       tool("plus","Neuer Brief",async()=>{if(await withSel({op:"extract"})){sel.clear();draw()}}),tool("trash","Löschen",async()=>{if(await remove(inOrder(sel))){sel.clear();draw()}},"danger"));
   }else if(S.scan.running){
     const c=S.scan.cancelling,ph=pair?.phase,so=!S.scan.count?"Gleich kommt die erste Seite":ph==="back"?`${S.scan.count} von ${plural(pair.fronts,"Seite","Seiten")}`:`${plural(S.scan.count,"Seite","Seiten")} bisher`;
@@ -303,7 +300,15 @@ function viewer(pids,z=1){
   box.addEventListener("wheel",e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();zoom(z*Math.exp(-e.deltaY/200),e.clientX,e.clientY)}},{passive:false});
   const dist=e=>Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
   box.append(sheet);box.zoom=z;sheet.style.width=z*100+"%";fill();
-  return[box,el("div",{class:"zoom"},el("button",{type:"button",textContent:"−","aria-label":"Kleiner",onclick:()=>zoom(z/1.5)}),el("button",{type:"button",textContent:"+","aria-label":"Grösser",onclick:()=>zoom(z*1.5)}))];
+  // Farbe oder Schwarz-weiss: gilt für alle Seiten, die hier zu sehen sind.
+  const all=pids.map(p=>S.pages[p]),can=all.every(p=>p?.tidy)&&!S.docs.find(d=>d.pages.includes(pids[0]))?.filing;
+  const pick=(t,grey)=>el("button",{type:"button",textContent:t,"aria-pressed":String(all.every(p=>p.grey===grey)),onclick:()=>{if(!all.every(p=>p.grey===grey))act({op:"grey",pages:pids,grey})}});
+  return[box,...(can?[el("div",{class:"tone",role:"group","aria-label":pids.length>1?"Farbe im ganzen Brief":"Farbe dieser Seite"},pick("Farbe",false),pick("Schwarz-weiss",true))]:[]),el("div",{class:"zoom"},el("button",{type:"button",textContent:"−","aria-label":"Kleiner",onclick:()=>zoom(z/1.5)}),el("button",{type:"button",textContent:"+","aria-label":"Grösser",onclick:()=>zoom(z*1.5)}))];
+}
+/* Dieselbe Seite in neuer Fassung behält Zoom und Ausschnitt. */
+function putViewer(box,pids){
+  const old=$(".viewer",box),same=old&&box.dataset.of===pids.join(),at=same&&[old.scrollTop,old.scrollLeft],n=viewer(pids,same?old.zoom:1);
+  box.dataset.of=pids.join();box.replaceChildren(...n);if(at){n[0].scrollTop=at[0];n[0].scrollLeft=at[1]}
 }
 const allPages=()=>S.docs.flatMap(d=>d.pages);
 const title=(d,pid)=>{const p=S.pages[pid];return`Seite ${d.pages.indexOf(pid)+1} von ${d.pages.length}${p.blank?", leer":""}${p.tidy?"":", wird ausgerichtet …"}`};
@@ -320,7 +325,7 @@ function openBig(pid){
   const paint=bigPaint=()=>{
     const d=S.docs.find(x=>x.pages.includes(pid));if(!d){const left=allPages();if(!left.length){dlg.close();return}return}
     $("h2",dlg).textContent=title(d,pid);const p=S.pages[pid];
-    if(shown!==pid+p.v){shown=pid+p.v;$(".pane",dlg).replaceChildren(...viewer([pid]))}
+    if(shown!==pid+p.v+p.tidy){shown=pid+p.v+p.tidy;putViewer($(".pane",dlg),[pid])}
     const all=allPages(),key=JSON.stringify([pid,all.indexOf(pid),all.length,d.filing,p.tidy]);if(key===tools)return;tools=key;
     $("footer",dlg).replaceChildren(...pageTools(pid,d,n=>{pid=n;paint()},()=>dlg.close()));
   };
@@ -335,7 +340,7 @@ function paintLook(scroll){
   if(!d){box.dataset.k="";$("header",box).replaceChildren();$(".pane",box).replaceChildren();return}
   const p=S.pages[look],all=allPages(),k=JSON.stringify([look,p.v,p.tidy,p.blank,d.pages.length,d.pages.indexOf(look),all.indexOf(look),all.length,d.filing,S.docs.length]);if(box.dataset.k===k)return;box.dataset.k=k;
   $("header",box).replaceChildren(el("h2",{textContent:(S.docs.length>1?`Brief ${S.docs.indexOf(d)+1}, `:"")+title(d,look)}),...pageTools(look,d,n=>{look=n;paintLook(true)}));
-  if(box.dataset.v!==look+p.v){box.dataset.v=look+p.v;$(".pane",box).replaceChildren(...viewer([look]))}
+  if(box.dataset.v!==look+p.v+p.tidy){box.dataset.v=look+p.v+p.tidy;putViewer($(".pane",box),[look])}
 }
 document.addEventListener("keydown",e=>{
   if(!S||mode!=="sort"||onStart()||document.querySelector("dialog[open]")||/^(INPUT|TEXTAREA)$/.test(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey)return;
@@ -405,9 +410,9 @@ let form=null;
 const labelled=t=>{const e=el("div",{class:"chips"});e.dataset.label=t;return e};
 const folderOf=d=>d.folder??S.default_folder;
 function drawName(){
-  const d=S.docs.find(x=>x.id===current),sig="name"+current,pics=JSON.stringify(d.pages.map(p=>[p,S.pages[p].v]));
+  const d=S.docs.find(x=>x.id===current),sig="name"+current,pics=JSON.stringify(d.pages.map(p=>[p,S.pages[p].v,S.pages[p].tidy]));
   // Die Seiten können sich noch ändern, während schon getippt wird. Das Feld bleibt dann stehen.
-  if(sig===drawn&&form.pics!==pics){form.pics=pics;const old=$(".name .viewer"),at=old.scrollTop,left=old.scrollLeft;const[v,z]=viewer(d.pages,old.zoom);$(".name .pane").replaceChildren(v,z);v.scrollTop=at;v.scrollLeft=left}
+  if(sig===drawn&&form.pics!==pics){form.pics=pics;putViewer($(".name .pane"),d.pages)}
   if(sig!==drawn){
     drawn=sig;
     const input=el("input",{value:d.name,id:"nm",autocomplete:"off",spellcheck:true,enterKeyHint:"done",placeholder:"Datum Absender Dokumentart"});
@@ -421,7 +426,7 @@ function drawName(){
     input.onfocus=()=>{if(NARROW.matches&&COARSE.matches){kb.on=true;fit();setTimeout(()=>{if(kb.on&&!kb.open)document.body.classList.add("above")},900)}};
     input.onblur=()=>{kb.on=false;document.body.classList.remove("above");fit()};
     kb.on=false;document.body.classList.remove("above");fit();
-    $("#view").replaceChildren(el("div",{class:"name"+(S.docs.length>1?" many":"")},form.rail,el("div",{class:"pane"},...viewer(d.pages)),f));$("#bar").replaceChildren();$("#bar").className="";
+    $("#view").replaceChildren(el("div",{class:"name"+(S.docs.length>1?" many":"")},form.rail,el("div",{class:"pane"}),f));putViewer($(".name .pane"),d.pages);$("#bar").replaceChildren();$("#bar").className="";
   }
   paintForm();
 }
@@ -472,7 +477,7 @@ async function openPath(p){
 }
 function pickFolder(p){openPath((p||"").split("/").slice(0,-1).join("/"));$("#folders").showModal()}
 $("#fUp").innerHTML=icon("left");$("#fUp").onclick=()=>openPath(fpath.split("/").slice(0,-1).join("/"));
-$("#fNew").innerHTML=icon("plus");$("#fNew").append("Neuer Ordner");
+$("#fNew").innerHTML=icon("newfolder");$("#fNew").append("Neuer Ordner");
 $("#fNew").onclick=()=>{const f=$(".newf");f.hidden=!f.hidden;$(".err",f).textContent="";$("#fName").value="";if(!f.hidden)$("#fName").focus()};
 $(".newf").onsubmit=async e=>{
   e.preventDefault();const b=$("#fMake"),err=$(".newf .err"),name=$("#fName").value.trim();if(!name||b.disabled)return;

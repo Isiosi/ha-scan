@@ -31,6 +31,7 @@ RECENT = os.path.join(DATA, "recent.json")
 HISTORY = os.path.join(DATA, "history.json")
 LEARNED = os.path.join(DATA, "learned.json")
 BLANK_INK = 0.0006
+COLOURED = 0.00012  # Ab diesem Anteil gilt eine Seite als farbig. Schon ein kleiner Stempel genügt.
 
 with open(os.path.join(DATA, "options.json"), encoding="utf-8") as f:
     OPT = json.load(f)
@@ -111,6 +112,13 @@ class Store:
     def image(self, pid):
         return os.path.join(SESSION, f"{pid}.jpg")
 
+    def grey(self, pid):
+        return os.path.join(SESSION, f"{pid}-grau.jpg")
+
+    def shown(self, pid):
+        """Die Fassung, die man sieht und die ins PDF kommt."""
+        return self.grey(pid) if self.s["pages"][pid].get("grey") and os.path.exists(self.grey(pid)) else self.image(pid)
+
     def raw(self, pid):
         """Das unveränderte Bild des Scanners. Jede Korrektur geht davon aus."""
         path = os.path.join(SESSION, f"{pid}-raw.jpg")
@@ -180,7 +188,7 @@ class Store:
             pages = {}
             for pid, p in self.s["pages"].items():
                 blank = p["ink"] < BLANK_INK and p["words"] < 5
-                pages[pid] = {"v": p["v"], "w": p["w"], "h": p["h"], "ocr": p["ocr"], "blank": blank,
+                pages[pid] = {"v": f"{p['v']}{'g' if p.get('grey') else ''}", "grey": bool(p.get("grey")), "w": p["w"], "h": p["h"], "ocr": p["ocr"], "blank": blank,
                               "geo": p["geo"], "clean": p["clean"], "tidy": bool(p.get("tidy")),
                               "cut": bool(p.get("cut"))}
             docs = []
@@ -309,10 +317,13 @@ def page_worker():
                 with store.cv:
                     if current():
                         os.replace(tmp, store.image(pid))
+                        os.replace(tmp + ".grau", store.grey(pid))
+                        if not p.get("chosen"):  # Von Hand Gewähltes bleibt.
+                            p["grey"] = r["colour"] < COLOURED
                         p.update(geo=r["geo"], w=r["w"], h=r["h"], ink=r["ink"], cut=r["cut"], v=v + 1, tidy=True, ocr="wait")
                         store.save()
-                log.info("Seite ausgerichtet: %.1f s, %.2f Grad, %d x %d, %d KB", time.monotonic() - began,
-                         r["geo"]["angle"], r["w"], r["h"], r["bytes"] // 1024)
+                log.info("Seite ausgerichtet: %.1f s, %.2f Grad, %d x %d, %d KB, Farbe %.3f %%", time.monotonic() - began,
+                         r["geo"]["angle"], r["w"], r["h"], r["bytes"] // 1024, r["colour"] * 100)
             else:
                 base = store.ocr_base(pid, v)
                 try:
@@ -321,7 +332,6 @@ def page_worker():
                 except Exception as e:
                     if current():
                         log.warning("Texterkennung fehlgeschlagen: %s", e)
-                        pg.image_only_pdf(store.image(pid), base, DPI)
                         status = "failed"
         except Exception:
             if current():
@@ -440,8 +450,8 @@ def file_doc(did):
         filename = clean_name(name)
         with store.cv:
             store.cv.wait_for(lambda: all(store.s["pages"][p]["ocr"] in ("done", "failed") for p in pids))
-            parts = [store.ocr_base(p, store.s["pages"][p]["v"]) + ".pdf" for p in pids]
-        pg.merge(parts, out)
+            parts = [(store.shown(p), store.ocr_base(p, store.s["pages"][p]["v"]) + ".pdf") for p in pids]
+        pg.merge(parts, out, DPI)
         size = os.path.getsize(out)
         nas.store(folder, filename, out)
         try:
@@ -616,7 +626,7 @@ def page(pid):
     with store.cv:
         if pid not in store.s["pages"]:
             abort(404)
-        path = store.image(pid)
+        path = store.shown(pid)
         if request.args.get("size") == "raw":
             # Vorlage zum Zuschneiden: das Original, nur grob richtig herum.
             turn = (store.s["pages"][pid]["geo"] or {"turn": 0})["turn"]
@@ -629,7 +639,7 @@ def page(pid):
             return send_file(small, mimetype="image/jpeg")
         if request.args.get("size") != "thumb":
             return send_file(path, mimetype="image/jpeg")
-        v = store.s["pages"][pid]["v"]
+        v = f'{store.s["pages"][pid]["v"]}{"g" if path == store.grey(pid) else ""}'
         thumb = os.path.join(SESSION, f"{pid}-thumb{v}.jpg")
         if not os.path.exists(thumb):
             im = pg.Image.open(path)
@@ -702,6 +712,8 @@ def op():
                 p = s["pages"][pid]
                 start = p["geo"] or {"turn": 0, "angle": 0.0, "crop": geometry.WHOLE}
                 p["w"], p["h"] = pg.quick_turn(store.image(pid), turn)
+                if os.path.exists(store.grey(pid)):
+                    pg.quick_turn(store.grey(pid), turn)
                 p.update(geo=geometry.quarter(start, turn), v=p["v"] + 1, tidy=False)
                 if p["ocr"] != "run":
                     p["ocr"] = "wait"
@@ -725,6 +737,11 @@ def op():
             if "folder" in b:
                 d["folder"] = "/".join(split_folder(b["folder"]))
             d.update(error=None, suggest=None)
+        elif kind == "grey":
+            for pid in b["pages"]:
+                store.doc_of(pid)
+                if s["pages"][pid].get("tidy"):
+                    s["pages"][pid].update(grey=bool(b.get("grey")), chosen=True)
         elif kind == "pair_flip":
             if not store.can_flip():
                 raise UserError("Das geht nicht mehr, weil schon Seiten gelöscht oder abgelegt sind.")

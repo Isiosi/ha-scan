@@ -86,7 +86,7 @@ def orientation(path):
 
 
 def recognize(path, base, languages, dpi):
-    """Schreibt base.pdf mit unsichtbarem Text. Gibt Text und Zahl sicherer Wörter zurück."""
+    """Schreibt base.pdf, das nur den unsichtbaren Text enthält. Gibt Text und Zahl sicherer Wörter zurück."""
     if languages == "auto":
         # Gemischte Sprachen verwechseln Umlaute («fiir»). Darum erst Deutsch und
         # nur bei einem klar anderssprachigen Brief nochmals in dessen Sprache.
@@ -97,7 +97,7 @@ def recognize(path, base, languages, dpi):
         if best != "deu" and hits[best] >= 6 and hits[best] > 2 * hits["deu"]:
             return recognize(path, base, best, dpi)
         return text, sure
-    r = _tesseract([path, base, "-l", languages, "--dpi", str(dpi), "pdf", "txt", "tsv"], 300)
+    r = _tesseract([path, base, "-l", languages, "--dpi", str(dpi), "-c", "textonly_pdf=1", "pdf", "txt", "tsv"], 300)
     if r.returncode or not os.path.exists(base + ".pdf"):
         raise RuntimeError(r.stderr.strip()[-300:] or "Texterkennung fehlgeschlagen")
     with open(base + ".txt", encoding="utf-8", errors="replace") as f:
@@ -112,19 +112,72 @@ def recognize(path, base, languages, dpi):
     return text, sure
 
 
-def image_only_pdf(path, base, dpi):
-    """Notlösung, wenn die Texterkennung scheitert: Seite ohne Text."""
-    Image.open(path).save(base + ".pdf", "PDF", resolution=dpi, quality=90)
+def write_pdf(pages, target, dpi):
+    """Ein PDF mit einem JPEG je Seite, unverändert eingebettet. None statt eines Bilds: leere Seite wie angegeben."""
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b""]
+    kids = []
+    for path, (w, h) in pages:
+        box = f"/MediaBox [0 0 {w * 72 / dpi:.3f} {h * 72 / dpi:.3f}]"
+        n = len(objects) + 1
+        kids.append(f"{n} 0 R")
+        if path is None:
+            objects.append(f"<< /Type /Page /Parent 2 0 R {box} /Resources << >> >>".encode())
+            continue
+        with Image.open(path) as im:
+            space = {"L": "DeviceGray", "RGB": "DeviceRGB"}[im.mode]
+            iw, ih = im.size
+        with open(path, "rb") as f:
+            jpeg = f.read()
+        draw = f"q {w * 72 / dpi:.3f} 0 0 {h * 72 / dpi:.3f} 0 0 cm /Im0 Do Q".encode()
+        objects += [
+            f"<< /Type /Page /Parent 2 0 R {box} /Contents {n + 1} 0 R /Resources << /XObject << /Im0 {n + 2} 0 R >> >> >>".encode(),
+            b"<< /Length %d >>\nstream\n%s\nendstream" % (len(draw), draw),
+            f"<< /Type /XObject /Subtype /Image /Width {iw} /Height {ih} /ColorSpace /{space} /BitsPerComponent 8 "
+            f"/Filter /DCTDecode /Length {len(jpeg)} >>\nstream\n".encode() + jpeg + b"\nendstream"]
+    objects[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>".encode()
+    with open(target, "wb") as f:
+        f.write(b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n")
+        places = []
+        for n, body in enumerate(objects, 1):
+            places.append(f.tell())
+            f.write(b"%d 0 obj\n" % n + body + b"\nendobj\n")
+        start = f.tell()
+        f.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1))
+        f.writelines(b"%010d 00000 n \n" % at for at in places)
+        f.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, start))
 
 
-def merge(parts, target):
-    r = subprocess.run(["qpdf", "--empty", "--pages", *parts, "--", target],
-                       capture_output=True, text=True, timeout=120)
+def _qpdf(*args):
+    r = subprocess.run(["qpdf", *args], capture_output=True, text=True, timeout=180)
     if r.returncode not in (0, 3):  # 3 = nur Warnungen
         raise RuntimeError(r.stderr.strip()[-300:])
-    n = subprocess.run(["qpdf", "--show-npages", target], capture_output=True, text=True, timeout=60)
-    if n.stdout.strip() != str(len(parts)):
-        raise RuntimeError("Das PDF hat nicht alle Seiten.")
+    return r.stdout
+
+
+def merge(pages, target, dpi):
+    """Fügt Bilder und unsichtbaren Text zusammen. pages: (Bild, Text-PDF) je Seite."""
+    images, texts, spare = target + ".bild", target + ".text", []
+    try:
+        sizes = []
+        for path, _ in pages:
+            with Image.open(path) as im:
+                sizes.append(im.size)
+        write_pdf([(path, size) for (path, _), size in zip(pages, sizes)], images, dpi)
+        parts = []
+        for n, ((_, text), size) in enumerate(zip(pages, sizes)):
+            if not os.path.exists(text):  # Texterkennung gescheitert: Seite ohne Text
+                text = f"{target}.leer{n}"
+                spare.append(text)
+                write_pdf([(None, size)], text, dpi)
+            parts.append(text)
+        _qpdf("--empty", "--pages", *parts, "--", texts)
+        _qpdf(images, "--overlay", texts, "--", target)
+        if _qpdf("--show-npages", target).strip() != str(len(pages)):
+            raise RuntimeError("Das PDF hat nicht alle Seiten.")
+    finally:
+        for path in (images, texts, *spare):
+            if os.path.exists(path):
+                os.remove(path)
 
 
 def find_dates(text, today=None):

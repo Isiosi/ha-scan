@@ -218,6 +218,22 @@ def whiten(im):
     return im2.convert("L") if gray else im2
 
 
+def colour(im):
+    """Anteil der Seite, der wirklich farbig ist. Schwarz-weisse Scans liegen praktisch bei null."""
+    # Verkleinern mittelt die feinen Farbsäume weg, die jeder Scanner an schwarzen Kanten hat.
+    a = np.asarray(im.convert("RGB").resize((max(1, im.width // 6), max(1, im.height // 6)), Image.Resampling.BOX), np.float32)
+    tone = a - a.mean(2, keepdims=True)
+    light = a.mean(2) > 200
+    if light.any():
+        paper = np.median(tone[light], 0)
+        if paper.max() - paper.min() < 16:  # Leichter Papierton zählt nicht, farbiges Papier schon.
+            tone = tone - paper
+    # Farbsäume sind oben rötlich und unten bläulich und heben sich in der Umgebung auf. Echte Farbe bleibt.
+    pad = np.pad(tone, ((1, 1), (1, 1), (0, 0)), "edge")
+    near = sum(pad[1 + y:pad.shape[0] - 1 + y, 1 + x:pad.shape[1] - 1 + x] for y in (-1, 0, 1) for x in (-1, 0, 1)) / 9
+    return float(((tone.max(2) - tone.min(2) > 28) & (near.max(2) - near.min(2) > 10)).mean())
+
+
 def cut_off(raw):
     """Läuft Gedrucktes über die letzte gelesene Zeile hinaus? Dann endet der Scan vor dem Papier."""
     g = np.asarray(raw.convert("L").crop((int(raw.width * .05), raw.height - 60, int(raw.width * .95), raw.height)), np.int16)

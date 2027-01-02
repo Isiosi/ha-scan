@@ -12,7 +12,7 @@ import requests
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(HERE, "..", "scan", "app")
 sys.path[:0] = [HERE, APP]
-from fakes import BODY, FakeScanner, fake_nas, letter, receipt, table  # noqa: E402
+from fakes import BODY, FakeScanner, coloured, fake_nas, letter, receipt, table  # noqa: E402
 
 NASPORT, SCANPORT, PORT = 445, 9101, 9100
 tmp = tempfile.mkdtemp()
@@ -308,6 +308,34 @@ def main():
         post("api/scan", source="feeder", duplex=True)
         s = until("Anschnitt", idle)
         ok("Angeschnittene Fusszeile erkannt", [s["pages"][x]["cut"] for x in s["docs"][0]["pages"]] == [False, True])
+        post("api/op", op="discard")
+
+        # Farbe erkennen und umschalten
+        kinds = ["none", "fringe", "signature", "stamp", "paper"]
+        scanner.adf, scanner.queue = "ScannerAdfLoaded", [coloured(x) for x in kinds]
+        post("api/scan", source="feeder", duplex=True)
+        s = until("Farbe", idle)
+        P = s["docs"][0]["pages"]
+        ok("Immer farbig gescannt", "RGB24" in scanner.requests[-1])
+        ok("Farbe erkannt: " + str({k: s["pages"][x]["grey"] for k, x in zip(kinds, P)}), [s["pages"][x]["grey"] for x in P] == [True, True, False, False, False])
+        before = s["pages"][P[2]]["v"]
+        s = post("api/op", op="grey", pages=[P[2]], grey=True).json()
+        ok("Umschalten ohne neue Texterkennung", s["pages"][P[2]]["grey"] and s["pages"][P[2]]["ocr"] == "done" and s["pages"][P[2]]["v"] != before)
+        post("api/op", op="grey", pages=[P[0]], grey=False)
+        post("api/op", op="rotate", pages=[P[2]], degrees=180)
+        post("api/op", op="rotate", pages=[P[2]], degrees=180)
+        s = until("gedreht", idle)
+        ok("Gewähltes bleibt beim Drehen", s["pages"][P[2]]["grey"])
+        post("api/file", doc=s["docs"][0]["id"], name="Farbprobe", folder="00 Eingang")
+        until("abgelegt", lambda s: not s["docs"] or s["docs"][0]["error"])
+        pdf = os.path.join(share, "Dokumente", "00 Eingang", "Farbprobe.pdf")
+        rows = [x.split() for x in subprocess.run(["pdfimages", "-list", pdf], capture_output=True, text=True).stdout.splitlines()[2:]]
+        ok("PDF enthält die gewählte Fassung", [x[5] for x in rows] == ["rgb", "gray", "gray", "rgb", "rgb"] and {x[8] for x in rows} == {"jpeg"})
+        ok("Text auf allen Seiten, PDF fehlerfrei", text_of(pdf).count("Versicherung auf den") == 15
+           and subprocess.run(["qpdf", "--check", pdf], capture_output=True).returncode == 0)
+        box = subprocess.run(["pdftotext", "-bbox", "-l", "1", pdf, "-"], capture_output=True, text=True).stdout
+        x, y = map(float, re.search(r'xMin="([\d.]+)" yMin="([\d.]+)"[^>]*>Sehr<', box).groups())
+        ok(f"Text liegt über dem Bild ({x:.0f}, {y:.0f})", abs(x - 260 * .24) < 6 and abs(y - 300 * .24) < 8)
         post("api/op", op="discard")
 
         # Querformat mit kleiner Schrift, in beiden Richtungen eingelegt

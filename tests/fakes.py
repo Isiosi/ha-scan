@@ -57,6 +57,25 @@ def letter(lines, upside_down=False, ghost=None, tilt=0.0):
     return jpeg(on_lid(im, 70, 28, tilt))
 
 
+def coloured(kind):
+    """Derselbe Brief mit wenig Farbe: Unterschrift, kleiner Stempel, farbiges Papier, oder nur die Farbsäume eines Scanners."""
+    im = Image.open(BytesIO(letter(BODY * 3))).convert("RGB")
+    d = ImageDraw.Draw(im)
+    if kind == "signature":
+        d.line([(400 + i * 12, 2700 + (i * 37) % 120) for i in range(40)], fill=(40, 60, 170), width=5)
+    elif kind == "stamp":
+        d.ellipse((1900, 400, 2000, 500), outline=(200, 50, 40), width=10)
+    elif kind == "paper":
+        im = Image.fromarray((np.asarray(im) * np.array([1, .97, .7])).astype(np.uint8))
+    elif kind == "fringe":
+        # 0,7 Pixel Versatz zwischen Rot und Blau. Der XP-7100 liegt praktisch bei null.
+        def moved(channel, by):
+            return channel.transform(channel.size, Image.Transform.AFFINE, (1, 0, 0, 0, 1, by), Image.Resampling.BILINEAR, fillcolor=240)
+        r, g, b = im.split()
+        im = Image.merge("RGB", (r, moved(g, .35), moved(b, .7)))
+    return jpeg(im)
+
+
 def table(turn):
     """Querformat mit kleiner Schrift, hochkant im Einzug: turn Grad im Uhrzeigersinn bringen es ins Lot."""
     im = Image.new("RGB", (3508, 2480), (250, 250, 252))

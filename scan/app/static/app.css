@@ -52,7 +52,7 @@ main{flex:1;min-height:0;position:relative}
 #bar button{white-space:nowrap}
 #bar.go .main{flex:1;min-height:56px;font-size:18px}
 #bar.tools{justify-content:space-around;gap:4px}
-#bar.tools button{border:0;background:none;display:grid;justify-items:center;gap:3px;font-size:13px;padding:6px 8px;min-width:76px}
+#bar.tools button{border:0;background:none;display:grid;justify-items:center;gap:3px;font-size:13px;padding:6px 4px;min-width:66px}
 .spin{width:22px;height:22px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--accent);flex:none}
 .state{display:flex;gap:12px;align-items:center;flex:1;min-width:0}.state small{display:block}
 
@@ -65,7 +65,6 @@ main{flex:1;min-height:0;position:relative}
 .page svg{position:absolute;inset:0;width:100%;height:100%;transition:filter .35s,opacity .35s;opacity:.34}
 .page.back{transform:translate(0,0);opacity:0}
 .duplex .page.back{transform:translate(9%,.5%) rotate(4deg);opacity:1}
-.gray .page svg{filter:grayscale(1)}
 .ready .page svg,.scanning .page svg{opacity:.95}
 .nopaper .page{background:var(--glass);box-shadow:none}.nopaper .page.back svg{opacity:0}
 .nopaper .page::after{content:"";position:absolute;inset:0;border:2px dashed var(--case2);border-radius:3px;opacity:.55}
@@ -170,6 +169,7 @@ details.more>summary svg{width:16px;height:16px;transition:transform .2s}details
 .viewer .sheet{margin:0 auto;padding:16px;width:100%;display:grid;gap:16px}
 .viewer img{width:100%;height:auto;display:block;background:#fff;box-shadow:var(--lift)}
 .zoom{position:absolute;right:16px;bottom:16px;display:flex;box-shadow:var(--lift);border-radius:var(--r)}
+.tone{position:absolute;left:16px;bottom:16px;display:flex;box-shadow:var(--lift);border-radius:var(--r)}.tone button{padding:0 12px;font-size:14px;color:var(--soft)}.tone button[aria-pressed=true]{background:var(--tint);color:var(--ink);font-weight:600}.tone button:first-child{border-radius:var(--r) 0 0 var(--r);border-right:0}.tone button:last-child{border-radius:0 var(--r) var(--r) 0}
 .zoom button{width:46px;padding:0;font-size:22px}.zoom button:first-child{border-radius:var(--r) 0 0 var(--r);border-right:0}.zoom button:last-child{border-radius:0 var(--r) var(--r) 0}
 
 /* Benennen */
@@ -213,7 +213,7 @@ label.nm{font-weight:600;display:grid;gap:5px}
   .typing form{padding:8px 12px;gap:8px;box-shadow:0 -3px 12px rgba(0,0,0,.12)}
   .typing .sugg{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}.typing .sugg .chips{overflow:visible;flex:none}
   .typing .field input{padding:10px 12px}
-  .typing .viewer .sheet{padding:8px}.typing .zoom{right:10px;bottom:10px}.typing .zoom button{min-height:40px;width:42px}
+  .typing .viewer .sheet{padding:8px}.typing .tone{display:none}.typing .zoom{right:10px;bottom:10px}.typing .zoom button{min-height:40px;width:42px}
   .above .name{grid-template-rows:auto minmax(0,1fr)}.above form{order:-1;border-top:0;border-bottom:1px solid var(--line)}
 }
 

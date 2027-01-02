@@ -27,6 +27,7 @@ im = geometry.render(raw, geo, dpi, job["clean"])
 
 def save():
     im.save(out, "JPEG", quality=job["quality"], optimize=True, dpi=(dpi, dpi))
+    im.convert("L").save(out + ".grau", "JPEG", quality=job["quality"], optimize=True, dpi=(dpi, dpi))
 
 
 save()
@@ -47,5 +48,5 @@ if auto:
         geo = geometry.quarter(geo, turn)
         im = im.rotate(-turn, expand=True)
         save()
-print(json.dumps({"geo": geo, "w": im.width, "h": im.height, "ink": pages.ink(out), "cut": bool(geometry.cut_off(raw)),
+print(json.dumps({"geo": geo, "w": im.width, "h": im.height, "ink": pages.ink(out), "cut": bool(geometry.cut_off(raw)), "colour": geometry.colour(im),
                   "bytes": os.path.getsize(out)}))

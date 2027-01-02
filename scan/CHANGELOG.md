@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.7.0
+
+- Gescannt wird immer farbig. Die App erkennt für jede Seite selbst, ob sie farbig oder schwarz-weiss ist
+- Umschalten mit einem Tipp: in der grossen Ansicht für eine Seite, beim Benennen für den ganzen Brief, in der Auswahl für mehrere. Das geht sofort und lässt sich jederzeit zurücknehmen, solange der Brief nicht abgelegt ist
+
 ## 1.6.1
 
 - Querformat mit kleiner Schrift, zum Beispiel Kontoauszüge, wird wieder zuverlässig richtig herum gedreht
