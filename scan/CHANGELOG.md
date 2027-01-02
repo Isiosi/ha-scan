@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.5.0
+
+- Beim Tippen des Namens bleibt der Brief sichtbar: Über der Tastatur stehen nur noch das Namensfeld und die Vorschläge
+- Neue Ordner lassen sich direkt in der Ordnerwahl anlegen
+
 ## 1.4.1
 
 - Richtige Blattzahl für den Einzug

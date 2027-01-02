@@ -222,6 +222,12 @@ def main():
         s = until("Vorschlag", lambda s: idle(s) and all(d["hint"] for d in s["docs"]))
         h = next(d["hint"] for d in s["docs"] if d["id"] == x)
         ok("Vorschlag aus den Dateinamen: " + str(h), h["sender"] == "Stadtwerke Beispiel" and h["folders"] == ["01 Dokumente/Steuern"])
+        made = post("api/folders", parent="01 Dokumente/Steuern", name="  Jahr 2027. ")
+        ok("Neuer Ordner", made.json() == {"path": "01 Dokumente/Steuern/Jahr 2027"}
+           and os.path.isdir(os.path.join(share, "Dokumente", "01 Dokumente", "Steuern", "Jahr 2027")))
+        ok("Gleicher Name in anderer Schreibweise abgelehnt", "schon" in post("api/folders", parent="01 Dokumente/Steuern", name="jahr 2027").json()["error"])
+        ok("Ungültige Ordnernamen abgelehnt", all(post("api/folders", parent="", name=x).status_code >= 400 for x in ("a/b", "..", " ", "CON", "x?")))
+        ok("Kein Ausbruch aus dem Ordner", post("api/folders", parent="../..", name="x").status_code >= 400)
         ok("Verbotene Zeichen abgelehnt", post("api/file", doc=x, name="a/b", folder="00 Eingang").status_code == 409)
 
         base = os.path.join(share, "Dokumente", "01 Dokumente", "Versicherung")

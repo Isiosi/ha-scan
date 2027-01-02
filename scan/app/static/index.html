@@ -2,7 +2,7 @@
 <html lang="de-CH">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>Scan</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="static/app.css">
@@ -14,7 +14,7 @@
 <main id="view"></main>
 <footer id="bar"></footer>
 
-<dialog id="folders"><header><button class="quiet" id="fUp" aria-label="Eine Ebene höher"></button><h2></h2><button class="quiet" id="fClose">Abbrechen</button></header><div class="list"></div><footer><button class="main grow" id="fPick">Diesen Ordner wählen</button></footer></dialog>
+<dialog id="folders"><header><button class="quiet" id="fUp" aria-label="Eine Ebene höher"></button><h2></h2><button class="quiet" id="fClose">Abbrechen</button></header><form class="newf" autocomplete="off" hidden><label for="fName">Neuer Ordner</label><div class="row"><input id="fName" spellcheck="true" enterkeyhint="done" maxlength="120"><button class="main" id="fMake">Erstellen</button></div><p class="err" role="alert"></p></form><div class="list"></div><footer><button id="fNew"></button><button class="main grow" id="fPick">Ordner wählen</button></footer></dialog>
 <dialog id="edit"><header><h2>Ausrichten und zuschneiden</h2><button class="quiet" id="eClose">Abbrechen</button></header><div class="stage"></div><div class="ctl"></div></dialog>
 <dialog id="big"><header><h2></h2><button class="quiet" id="bClose">Schliessen</button></header><div class="pane"></div><footer></footer></dialog>
 <script src="static/app.js"></script>

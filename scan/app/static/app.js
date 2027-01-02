@@ -6,7 +6,7 @@ const ICON={
  move:'<path d="M4 7h9M4 12h6M4 17h9M15 9l4 3-4 3M19 12h-6"/>',plus:'<path d="M6 3h8l4 4v14H6ZM12 10v6M9 13h6"/>',
  left:'<path d="m14 6-6 6 6 6"/>',right:'<path d="m10 6 6 6-6 6"/>',
  rotl:'<path d="M4 4v5h5M4.500 9A8 8 0 1 1 4 13"/>',rotr:'<path d="M20 4v5h-5M19.500 9A8 8 0 1 0 20 13"/>',
- down:'<path d="m9 6 6 6-6 6"/>',zoom:'<path d="M10.500 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13ZM15.500 15.500 21 21M8 10.500h5M10.500 8v5"/>',
+ plus:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM12 10.500v5M9.500 13h5"/>',down:'<path d="m9 6 6 6-6 6"/>',zoom:'<path d="M10.500 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13ZM15.500 15.500 21 21M8 10.500h5M10.500 8v5"/>',
  file:'<path d="M6 3h8l4 4v14H6ZM14 3v4h4"/>',trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>'};
 const icon=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
 const $=(s,r=document)=>r.querySelector(s);
@@ -366,6 +366,26 @@ function openEdit(pid){
 $("#eClose").onclick=()=>$("#edit").close();
 $("#bClose").onclick=()=>$("#big").close();$("#big").onclose=()=>{bigPaint=null;$("#big .pane").replaceChildren()};
 
+/* Bildschirmtastatur: Die App nimmt genau den Platz ein, der darüber sichtbar bleibt.
+   In Home Assistant steckt sie in einem Rahmen, darum zählt das Fenster aussen. */
+const NARROW=matchMedia("(max-width:859px)"),COARSE=matchMedia("(pointer:coarse)"),kb={on:false,open:false,full:0,wide:0};
+const outer=(()=>{try{return window.parent.visualViewport?window.parent:window}catch{return window}})();
+function fit(){
+  const vv=outer.visualViewport,frame=outer!==window&&window.frameElement?.getBoundingClientRect(),top=frame?frame.top:0;
+  const from=Math.max(0,vv.offsetTop-top),to=Math.min(frame?frame.height:outer.innerHeight,vv.offsetTop+vv.height-top),seen=to-from,body=document.body;
+  if(vv.scale>1.05)return;
+  if(kb.wide!==innerWidth){kb.wide=innerWidth;kb.full=0}
+  kb.full=Math.max(kb.full,seen);
+  const open=seen<kb.full-120;
+  // Die Zurück-Taste schliesst die Tastatur, ohne das Feld zu verlassen.
+  if(kb.open&&!open&&kb.on){kb.open=false;form?.input.blur();return}
+  kb.open=open;if(open)body.classList.remove("above");
+  body.style.height=open?seen+"px":"";body.style.marginTop=open&&from?from+"px":"";
+  body.classList.toggle("typing",kb.on);
+}
+for(const t of["resize","scroll"])outer.visualViewport.addEventListener(t,fit);
+addEventListener("resize",fit);
+
 /* Benennen --------------------------------------------------------------- */
 let form=null;
 const labelled=t=>{const e=el("div",{class:"chips"});e.dataset.label=t;return e};
@@ -379,14 +399,20 @@ function drawName(){
     const input=el("input",{value:d.name,id:"nm",autocomplete:"off",spellcheck:true,enterKeyHint:"done",placeholder:"Datum Absender Dokumentart"});
     form={id:d.id,input,pics,folder:folderOf(d),chips:labelled("Datum"),parts:labelled("Absender und Art"),places:labelled("Andere Ordner"),err:el("div",{class:"err",role:"alert"}),go:el("button",{class:"main grow"}),path:el("span"),head:el("h2"),rail:el("nav",{class:"rail","aria-label":"Briefe"})};
     input.oninput=()=>{const at=input.selectionStart,c=input.value.replace(/[\\/:*?"<>|]/g,"-");if(c!==input.value){input.value=c;input.setSelectionRange(at,at)}paintForm();save()};
-    const f=el("form",{autocomplete:"off"},form.head,el("label",{class:"nm"},"Name",el("span",{class:"field"},input,".pdf")),form.chips,form.parts,el("span",{class:"lab",textContent:"Ordner"}),
+    const f=el("form",{autocomplete:"off"},form.head,el("label",{class:"nm"},el("span",{class:"lbl",textContent:"Name"}),el("span",{class:"field"},input,".pdf")),el("div",{class:"sugg"},form.chips,form.parts),el("span",{class:"lab",textContent:"Ordner"}),
       el("button",{type:"button",class:"folder",html:icon("folder"),"aria-label":"Ordner wählen",onclick:()=>pickFolder(form.folder)},form.path),form.places,form.err,
       el("div",{class:"row"},el("button",{type:"button",textContent:"Zurück",onclick:()=>{save.now();mode="sort";drawn="";draw()}}),form.go));
-    f.onsubmit=e=>{e.preventDefault();submit()};
+    // Mit der Bildschirmtastatur schliesst Enter zuerst nur die Tastatur, damit man den Ordner noch sieht.
+    f.onsubmit=e=>{e.preventDefault();if(document.body.classList.contains("typing"))input.blur();else submit()};
+    input.onfocus=()=>{if(NARROW.matches&&COARSE.matches){kb.on=true;fit();setTimeout(()=>{if(kb.on&&!kb.open)document.body.classList.add("above")},900)}};
+    input.onblur=()=>{kb.on=false;document.body.classList.remove("above");fit()};
+    kb.on=false;document.body.classList.remove("above");fit();
     $("#view").replaceChildren(el("div",{class:"name"+(S.docs.length>1?" many":"")},form.rail,el("div",{class:"pane"},...viewer(d.pages)),f));$("#bar").replaceChildren();$("#bar").className="";
   }
   paintForm();
 }
+// Tippt man auf die Seite, einen Zoomknopf oder einen Vorschlag, bleibt die Tastatur offen.
+$("#view").addEventListener("mousedown",e=>{if(document.body.classList.contains("typing")&&e.target!==form.input)e.preventDefault()});
 const esc_=x=>x.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),find=x=>new RegExp("(^|\\s)"+esc_(x)+"(?=\\s|$)","i");
 const has=(v,x)=>find(x).test(v),without=(v,x)=>v.replace(find(x),"").trimStart();
 const addSender=(v,x)=>{const m=v.match(/^(\d{4}(-\d{2}){0,2}\s*)?(.*)$/);return((m[1]||"").trimEnd()+" "+x+" "+m[3]).trimStart()};
@@ -424,14 +450,22 @@ const told=new Set();
 /* Ordnerwahl ------------------------------------------------------------- */
 let fpath="";
 async function openPath(p){
-  const dlg=$("#folders"),list=$(".list",dlg);fpath=p;$("h2",dlg).textContent=p?p.split("/").pop():"OneDrive";$("#fUp").disabled=!p;$("#fPick").disabled=true;
+  const dlg=$("#folders"),list=$(".list",dlg);fpath=p;$(".newf",dlg).hidden=true;$("#fNew").disabled=true;$("h2",dlg).textContent=p?p.split("/").pop():"OneDrive";$("#fUp").disabled=!p;$("#fPick").disabled=true;
   list.replaceChildren(el("p",{class:"busy",textContent:"Ordner werden geladen …"}));
-  try{const r=await call("api/folders?path="+encodeURIComponent(p));if(fpath!==p)return;$("#fPick").disabled=false;
+  try{const r=await call("api/folders?path="+encodeURIComponent(p));if(fpath!==p)return;$("#fPick").disabled=$("#fNew").disabled=false;
     list.replaceChildren(...(r.folders.length?r.folders.map(n=>el("button",{html:icon("folder"),onclick:()=>openPath(p?p+"/"+n:n)},el("span",{class:"grow",textContent:n}),el("span",{html:icon("right")}))):[el("p",{textContent:"Keine Unterordner."})]))}
   catch(e){if(fpath===p)list.replaceChildren(el("p",{textContent:e.message}),...(p?[el("p",{},el("button",{textContent:"Zur obersten Ebene",onclick:()=>openPath("")}))]:[]))}
 }
 function pickFolder(p){openPath((p||"").split("/").slice(0,-1).join("/"));$("#folders").showModal()}
 $("#fUp").innerHTML=icon("left");$("#fUp").onclick=()=>openPath(fpath.split("/").slice(0,-1).join("/"));
+$("#fNew").innerHTML=icon("plus");$("#fNew").append("Neuer Ordner");
+$("#fNew").onclick=()=>{const f=$(".newf");f.hidden=!f.hidden;$(".err",f).textContent="";$("#fName").value="";if(!f.hidden)$("#fName").focus()};
+$(".newf").onsubmit=async e=>{
+  e.preventDefault();const b=$("#fMake"),err=$(".newf .err"),name=$("#fName").value.trim();if(!name||b.disabled)return;
+  b.disabled=true;err.textContent="";
+  try{const r=await call("api/folders",{parent:fpath,name});$("#fName").blur();openPath(r.path)}
+  catch(x){err.textContent=x.message}finally{b.disabled=false}
+};
 $("#fClose").onclick=()=>$("#folders").close();
 $("#fPick").onclick=()=>{form.folder=fpath;$("#folders").close();paintForm();save.now()};
 

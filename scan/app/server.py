@@ -752,6 +752,12 @@ def folders():
     return jsonify(path=path, folders=nas.folders(path))
 
 
+@app.post("/api/folders")
+def new_folder():
+    b = request.get_json()
+    return jsonify(path=nas.make_folder(b.get("parent"), b.get("name")))
+
+
 @app.post("/api/file")
 def file():
     b = request.get_json()

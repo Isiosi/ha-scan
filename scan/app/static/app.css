@@ -202,6 +202,17 @@ label.nm{font-weight:600;display:grid;gap:5px}
   .rail img{width:76px;display:block;box-shadow:0 1px 3px rgba(27,39,43,.3);background:#fff}
 }
 
+/* Mit offener Bildschirmtastatur bleibt nur das Nötigste, der Rest gehört dem Brief. */
+.sugg{display:grid;gap:inherit;min-width:0}
+@media(max-width:859px){
+  .typing #top,.typing form h2,.typing .lbl,.typing form .folder,.typing form .row,.typing form>.chips{display:none}
+  .typing form{padding:8px 12px;gap:8px;box-shadow:0 -3px 12px rgba(0,0,0,.12)}
+  .typing .sugg{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}.typing .sugg .chips{overflow:visible;flex:none}
+  .typing .field input{padding:10px 12px}
+  .typing .viewer .sheet{padding:8px}.typing .zoom{right:10px;bottom:10px}.typing .zoom button{min-height:40px;width:42px}
+  .above .name{grid-template-rows:auto minmax(0,1fr)}.above form{order:-1;border-top:0;border-bottom:1px solid var(--line)}
+}
+
 /* Dialoge */
 dialog{border:0;padding:0;background:var(--card);color:var(--ink);border-radius:14px;width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 40px);box-shadow:0 12px 48px rgba(0,0,0,.4)}
 dialog::backdrop{background:rgba(15,23,26,.55)}
@@ -211,6 +222,9 @@ dialog>header{border-bottom:1px solid var(--line)}dialog>footer{border-top:1px s
 dialog h2{font-size:18px;flex:1;overflow-wrap:anywhere}
 .setup{padding:20px;display:grid;gap:20px;overflow:auto}.setup>.main{min-height:54px}
 .pickdoc{display:grid;gap:8px;padding:16px 20px 20px}.pickdoc button{text-align:left}
+.newf{padding:12px 20px;border:0;border-bottom:1px solid var(--line);background:var(--tint);gap:6px;overflow:visible}.newf label{font-weight:600}
+.newf input{flex:1;min-width:0;border:1px solid var(--soft);border-radius:var(--r);background:var(--card);padding:10px 12px;font-size:17px}.newf .err{margin:0}.newf .err:empty{display:none}.newf .row,.newf .row .main{margin:0;min-height:46px}
+#folders>footer{padding:10px 14px}#fNew{display:flex;align-items:center;gap:8px}
 #folders .list{overflow:auto;min-height:260px;flex:1}
 #folders .list button{display:flex;gap:12px;align-items:center;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:left;background:none;padding-left:20px}
 #folders .list p{padding:0 20px;color:var(--soft)}

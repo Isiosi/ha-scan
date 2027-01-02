@@ -89,6 +89,23 @@ class Nas:
         except SMBOSError as e:
             raise NasError(self._explain(e, "Der Ordner lässt sich nicht öffnen.")) from e
 
+    def make_folder(self, parent, name):
+        """Legt einen Unterordner an und gibt seinen Pfad zurück."""
+        name = unicodedata.normalize("NFC", " ".join((name or "").split())).rstrip(". ")
+        if not name or name.startswith(("~", ".")) or len(name) > 120 or FORBIDDEN.search(name) \
+                or re.fullmatch(r"(con|prn|aux|nul|com\d|lpt\d|desktop\.ini|\.lock)", name, re.I) or "_vti_" in name:
+            raise NasError('Dieser Ordnername geht nicht. Nicht erlaubt sind / \\ : * ? " < > | und ein paar reservierte Namen.')
+        parts = split_folder(parent)
+        if any(f.casefold() == name.casefold() for f in self.folders("/".join(parts))):
+            raise NameTaken("Diesen Ordner gibt es hier schon.")
+        try:
+            self._run(lambda auth: smbclient.mkdir(self._path(*parts, name), **auth))
+        except SMBOSError as e:
+            if e.errno == 17:
+                raise NameTaken("Diesen Ordner gibt es hier schon.") from e
+            raise self._explain(e, "Der Ordner konnte nicht angelegt werden.") from e
+        return "/".join([*parts, name])
+
     def free(self):
         """Freier Platz in Bytes, oder None, wenn das NAS ihn nicht verrät."""
         try:
