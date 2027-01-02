@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.6.1
+
+- Querformat mit kleiner Schrift, zum Beispiel Kontoauszüge, wird wieder zuverlässig richtig herum gedreht
+
 ## 1.6.0
 
 - Zwei klare Anzeigen: ob der Scanner an ist und ob Papier im Einzug liegt. Auch bei «Weitere Seiten» und vor den Rückseiten

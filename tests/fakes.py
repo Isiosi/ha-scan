@@ -57,6 +57,20 @@ def letter(lines, upside_down=False, ghost=None, tilt=0.0):
     return jpeg(on_lid(im, 70, 28, tilt))
 
 
+def table(turn):
+    """Querformat mit kleiner Schrift, hochkant im Einzug: turn Grad im Uhrzeigersinn bringen es ins Lot."""
+    im = Image.new("RGB", (3508, 2480), (250, 250, 252))
+    d, f = ImageDraw.Draw(im), ImageFont.truetype(FONT, 27)
+    d.text((180, 150), "Auszug aus dem Musterkonto", font=f, fill=(25, 25, 30))
+    for i in range(26):
+        y = 320 + i * 56
+        for x, t in ((180, f"{100 + i}"), (380, f"{5503240 + i * 37}"), (900, "1-12"), (1150, str(2000 + i)), (1500, f"{1234 + i * 77}"),
+                     (1900, ["Musterbetrieb AG, Luzern", "Beispiel Verlag, Bern", "Verein Probe, Basel"][i % 3])):
+            d.text((x, y), t, font=f, fill=(25, 25, 30))
+        d.line((170, y + 42, 3200, y + 42), fill=(70, 70, 75), width=2)
+    return jpeg(on_lid(im.rotate(turn, expand=True), 70, 28, 0.3))
+
+
 BODY = ["Sehr geehrter Herr Muster", "", "Vielen Dank für Ihre Anfrage. Gerne bestätigen wir Ihnen",
         "die Anpassung Ihrer Versicherung auf den nächsten Termin.", "Bitte bewahren Sie dieses Schreiben gut auf.",
         "", "Die Prämie beträgt neu 123.45 Franken pro Monat.", "Freundliche Grüsse"]

@@ -12,7 +12,7 @@ import requests
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(HERE, "..", "scan", "app")
 sys.path[:0] = [HERE, APP]
-from fakes import BODY, FakeScanner, fake_nas, letter, receipt  # noqa: E402
+from fakes import BODY, FakeScanner, fake_nas, letter, receipt, table  # noqa: E402
 
 NASPORT, SCANPORT, PORT = 445, 9101, 9100
 tmp = tempfile.mkdtemp()
@@ -308,6 +308,14 @@ def main():
         post("api/scan", source="feeder", duplex=True)
         s = until("Anschnitt", idle)
         ok("Angeschnittene Fusszeile erkannt", [s["pages"][x]["cut"] for x in s["docs"][0]["pages"]] == [False, True])
+        post("api/op", op="discard")
+
+        # Querformat mit kleiner Schrift, in beiden Richtungen eingelegt
+        scanner.adf, scanner.queue = "ScannerAdfLoaded", [table(90), table(270)]
+        post("api/scan", source="feeder", duplex=True)
+        s = until("Querformat", idle)
+        pages = [s["pages"][x] for x in s["docs"][0]["pages"]]
+        ok("Querformat richtig gedreht", [(x["geo"]["turn"], x["w"] > x["h"]) for x in pages] == [(90, True), (270, True)])
         post("api/op", op="discard")
 
         # Zwei Durchgänge: Der Stapel kommt umgekehrt und kopfüber wieder in den Einzug.

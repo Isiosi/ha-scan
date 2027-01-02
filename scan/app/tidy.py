@@ -31,13 +31,18 @@ def save():
 
 save()
 if auto:
-    # Für oben und unten reicht die halbe Auflösung, das geht viel schneller.
-    small = out + ".osd.jpg"
-    im.resize((im.width // 2, im.height // 2), Image.Resampling.BOX).save(small, "JPEG", quality=85, dpi=(dpi // 2, dpi // 2))
-    try:
-        turn = pages.orientation(small)
-    finally:
-        os.remove(small)
+    # Volle Auflösung: Bei kleiner Schrift, etwa in Tabellen, ist die halbe zu unsicher.
+    turn, sure = pages.orientation(out)
+    if sure < 4:
+        # Zweite Meinung. Nur wenn beide dasselbe sagen, wird gedreht.
+        small = out + ".osd.jpg"
+        im.resize((im.width // 2, im.height // 2), Image.Resampling.BOX).save(small, "JPEG", quality=85, dpi=(dpi // 2, dpi // 2))
+        try:
+            again, more = pages.orientation(small)
+        finally:
+            os.remove(small)
+        if again != turn or sure + more < 4:
+            turn = 0
     if turn:
         geo = geometry.quarter(geo, turn)
         im = im.rotate(-turn, expand=True)

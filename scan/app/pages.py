@@ -76,13 +76,13 @@ def _tesseract(args, timeout):
 
 
 def orientation(path):
-    """Um wie viel Grad muss die Seite im Uhrzeigersinn gedreht werden? 0, wenn unklar."""
+    """Um wie viel Grad muss die Seite im Uhrzeigersinn gedreht werden? Dazu, wie sicher das ist."""
     r = _tesseract([path, "-", "--psm", "0", "-l", "osd"], 60)
     turn = re.search(r"Rotate: (\d+)", r.stdout)
     conf = re.search(r"Orientation confidence: ([\d.]+)", r.stdout)
-    if r.returncode or not turn or not conf or float(conf[1]) < 4:
-        return 0
-    return int(turn[1]) % 360
+    if r.returncode or not turn or not conf:
+        return 0, 0.0
+    return int(turn[1]) % 360, float(conf[1])
 
 
 def recognize(path, base, languages, dpi):
