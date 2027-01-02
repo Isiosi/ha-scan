@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.11.1
+
+- Am Handy verdeckt die Adresszeile des Browsers keine Knöpfe mehr, zum Beispiel in Firefox mit der Adresszeile unten. Die App nutzt immer genau den sichtbaren Bereich
+- Wer im Brief sofort mit der Maus über einen Satz zieht, bekommt jetzt den ganzen Satz
+
 ## 1.11.0
 
 - In der grossen Ansicht blättert Wischen nach links und rechts zwischen den Seiten, mit Tastatur auch die Pfeiltasten. Ist die Seite vergrössert, verschiebt Wischen wie bisher den Ausschnitt

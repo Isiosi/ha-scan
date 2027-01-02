@@ -506,25 +506,29 @@ function openEdit(pid){
 $("#eClose").onclick=()=>$("#edit").close();
 $("#bClose").onclick=()=>$("#big").close();$("#big").onclose=()=>{bigPaint=null;$("#big .pane").replaceChildren()};
 
-/* Bildschirmtastatur: Die App nimmt genau den Platz ein, der darüber sichtbar bleibt.
+/* Die App nimmt genau den Platz ein, der sichtbar ist: über der Bildschirmtastatur und neben der Adresszeile des Browsers.
    In Home Assistant steckt sie in einem Rahmen, darum zählt das Fenster aussen. */
-const NARROW=matchMedia("(max-width:859px)"),COARSE=matchMedia("(pointer:coarse)"),kb={on:false,open:false,full:0,wide:0};
+const NARROW=matchMedia("(max-width:859px)"),COARSE=matchMedia("(pointer:coarse)"),kb={on:false,open:false,full:0,wide:0,at:""};
 const outer=(()=>{try{return window.parent.visualViewport?window.parent:window}catch{return window}})();
 function fit(){
   const vv=outer.visualViewport,frame=outer!==window&&window.frameElement?.getBoundingClientRect(),top=frame?frame.top:0;
-  const from=Math.max(0,vv.offsetTop-top),to=Math.min(frame?frame.height:outer.innerHeight,vv.offsetTop+vv.height-top),seen=to-from,body=document.body;
-  if(vv.scale>1.05)return;
+  const size=frame?frame.height:outer.innerHeight,from=Math.max(0,vv.offsetTop-top),to=Math.min(size,vv.offsetTop+vv.height-top),seen=to-from,body=document.body;
+  if(vv.scale>1.05||seen<80)return;
+  const at=[Math.round(from),Math.round(to),Math.round(size),innerWidth,kb.on].join();if(at===kb.at)return;kb.at=at;
+  const css=document.documentElement.style,px=(k,v)=>css.setProperty(k,v+"px");
+  px("--seen",Math.floor(seen));px("--from",Math.round(from));px("--below",Math.ceil(size-to));
   if(kb.wide!==innerWidth){kb.wide=innerWidth;kb.full=0}
   kb.full=Math.max(kb.full,seen);
-  const open=seen<kb.full-120;
+  const open=seen<kb.full-150;
   // Die Zurück-Taste schliesst die Tastatur, ohne das Feld zu verlassen.
   if(kb.open&&!open&&kb.on){kb.open=false;form?.input.blur();return}
   kb.open=open;if(open)body.classList.remove("above");
-  body.style.height=open?seen+"px":"";body.style.marginTop=open&&from?from+"px":"";
   body.classList.toggle("typing",kb.on);
 }
 for(const t of["resize","scroll"])outer.visualViewport.addEventListener(t,fit);
-addEventListener("resize",fit);
+addEventListener("resize",fit);if(outer!==window)outer.addEventListener("scroll",fit,{passive:true});
+// Manche Browser melden nicht, wenn ihre Adresszeile kommt oder geht.
+addEventListener("touchend",()=>setTimeout(fit,350),{passive:true});setInterval(fit,1000);requestAnimationFrame(fit);
 
 /* Benennen --------------------------------------------------------------- */
 let form=null;
@@ -668,6 +672,7 @@ const tapper={
     leaf.addEventListener("pointermove",e=>{
       if(!s){if(e.pointerType==="mouse"){const i=hit(e);leaf.classList.toggle("word",i>=0);if(leaf.hov!==i){leaf.hov=i;hover(i,i)}}return}
       if(e.pointerId!==s.id||!s.drag&&Math.hypot(e.clientX-s.x,e.clientY-s.y)<7)return;
+      if(s.on&&!list())return; // Die Wörter sind noch unterwegs.
       if(!s.on||s.a<0){end();return}
       s.drag=true;const i=hit(e,true);if(i<0)return;
       if(s.line){s.first??=hit({clientX:s.x,clientY:s.y},true);[s.a,s.b]=[s.first,i]}else s.b=i;

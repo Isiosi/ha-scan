@@ -1,5 +1,5 @@
 name: Scan
-version: "1.11.0"
+version: "1.11.1"
 slug: scan
 description: Briefe scannen, ordnen, aufteilen, benennen und als durchsuchbares PDF aufs NAS legen
 url: https://github.com/Isiosi/ha-scan
