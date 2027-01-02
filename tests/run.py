@@ -6,20 +6,21 @@ import subprocess
 import sys
 import tempfile
 import time
+from io import BytesIO
 
 import requests
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(HERE, "..", "scan", "app")
 sys.path[:0] = [HERE, APP]
-from fakes import BODY, FakeScanner, coloured, fake_nas, letter, receipt, table  # noqa: E402
+from fakes import BODY, FakeScanner, coloured, digital_pdf, fake_nas, letter, receipt, table  # noqa: E402
 
 NASPORT, SCANPORT, PORT = 445, 9101, 9100
 tmp = tempfile.mkdtemp()
 data, share = os.path.join(tmp, "data"), os.path.join(tmp, "nas")
 os.makedirs(data)
 json.dump({"scanner_url": f"http://127.0.0.1:{SCANPORT}", "nas_host": "127.0.0.1", "nas_share": "privat",
-           "nas_path": "Dokumente", "nas_user": "scan", "nas_password": "geheim", "default_folder": "00 Eingang", "learn_from": "01 Dokumente",
+           "nas_path": "Dokumente", "nas_user": "scan", "nas_password": "geheim", "default_folder": "00 Eingang", "learn_from": "01 Dokumente", "replaced_to": "zum löschen",
            "ocr_languages": "auto", "straighten": True, "whiten": True, "dpi": "300", "jpeg_quality": 75}, open(os.path.join(data, "options.json"), "w"))
 fake_nas(share, NASPORT)
 for name in ("Steuern/2024-11-14 Stadtwerke Beispiel Rechnung Strom.pdf", "Steuern/2025-11-12 Stadtwerke Beispiel Rechnung Strom.pdf",
@@ -76,6 +77,112 @@ idle = lambda s: not s["scan"]["running"] and all(p["ocr"] in ("done", "failed")
 def text_of(path):
     out = subprocess.run(["pdftotext", "-layout", path, "-"], capture_output=True, text=True).stdout
     return re.sub(" +", " ", out)
+
+
+def the_inbox():
+    """Das zweite Abteil: PDFs, die schon im Eingang liegen."""
+    import hashlib
+    from PIL import Image
+    sys.path.insert(0, APP)
+    import pages as pg
+    root = os.path.join(share, "Dokumente")
+    at = lambda *x: os.path.join(root, *x)  # noqa: E731
+    made = {n: at("00 Eingang", n) for n in ("Dokument_4711.pdf", "scan0001.pdf", "schief mit Text.pdf", "geheim.pdf", "gesperrt.pdf", "kaputt.pdf")}
+    for old in os.listdir(at("00 Eingang")):
+        os.remove(at("00 Eingang", old))
+    bank = ["Stadtwerke Beispiel", "www.stadtwerke-beispiel.ch", "Luzern, 12. Dezember 2026", "Rechnung", "Sehr geehrter Herr Muster", "Betrag 123.45 Franken", "Freundliche Gr\u00fcsse"]
+    digital_pdf(made["Dokument_4711.pdf"], [bank, ["Seite zwei der Rechnung mit Einzelheiten und noch mehr Text"]])
+    plain = os.path.join(data, "probe")
+    for name, tilt in (("gerade", 0.0), ("schief", 1.5)):
+        im = Image.open(BytesIO(letter(["Stadtwerke Beispiel", "Luzern, 3. November 2026", ""] + BODY, tilt=tilt))).crop((70, 28, 2550, 3508))
+        im.save(f"{plain}-{name}.jpg", quality=90, dpi=(300, 300))
+    pg.write_pdf([(f"{plain}-gerade.jpg", (2480, 3480))], made["scan0001.pdf"], 300)
+    subprocess.run(["tesseract", f"{plain}-schief.jpg", made["schief mit Text.pdf"][:-4], "-l", "deu", "--dpi", "300", "pdf"], capture_output=True)
+    subprocess.run(["qpdf", "--encrypt", "geheim", "x", "256", "--", made["Dokument_4711.pdf"], made["geheim.pdf"]])
+    subprocess.run(["qpdf", "--encrypt", "", "besitzer", "256", "--modify=none", "--", made["Dokument_4711.pdf"], made["gesperrt.pdf"]])
+    open(made["kaputt.pdf"], "wb").write(b"%PDF-1.4 nichts")
+    sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()  # noqa: E731
+    bank_sum = sha(made["Dokument_4711.pdf"])
+    B = "?box=inbox"
+    get_ = lambda: H.get(U + "api/state" + B).json()  # noqa: E731
+    send = lambda path, **b: H.post(U + path + B, json=b)  # noqa: E731
+
+    def wait(what, test, secs=90):
+        end = time.time() + secs
+        while time.time() < end:
+            s = get_()
+            if test(s):
+                return s
+            time.sleep(.2)
+        raise AssertionError(f"Zeit abgelaufen: {what} {s}")
+    ready = lambda s: not s["loading"] and idle(s) and all(d["hint"] for d in s["docs"])  # noqa: E731
+
+    listed = H.get(U + "api/inbox").json()
+    ok("Eingang gelesen", {f["name"] for f in listed["files"]} == set(made) and listed["replaced_to"] == "zum löschen")
+    send("api/inbox/open", names=list(made))
+    s = wait("geöffnet", ready)
+    docs = {d["original"]: d for d in s["docs"]}
+    ok("Passwort und Schaden erklärt: " + str(s["failed"]), set(s["failed"]) == {"geheim.pdf", "kaputt.pdf"} and "Passwort" in s["failed"]["geheim.pdf"])
+    ok("Nichts davon im Abteil Scannen", not get()["docs"] and not get()["pages"])
+    a, b, c, e = (docs[n] for n in ("Dokument_4711.pdf", "scan0001.pdf", "schief mit Text.pdf", "gesperrt.pdf"))
+    ok("Digital bleibt unangetastet", a["untouched"] and e["untouched"] and not b["untouched"] and not c["untouched"])
+    ok("Schiefer Scan gerade: " + str(s["pages"][c["pages"][0]]["geo"]["angle"]), abs(abs(s["pages"][c["pages"][0]]["geo"]["angle"]) - 1.5) < .2)
+    ok("Absender, Datum und Ordner vorgeschlagen", a["hint"]["sender"] == "Stadtwerke Beispiel" and a["dates"][0] == "2026-12-12" and a["hint"]["folders"][0] == "01 Dokumente/Steuern")
+    pic = H.get(U + f"api/page/{a['pages'][0]}.jpg" + B)
+    ok("Vorschau einer digitalen Seite", pic.ok and Image.open(BytesIO(pic.content)).size == (s["pages"][a["pages"][0]]["w"], s["pages"][a["pages"][0]]["h"]))
+    ok("Ohne Ordner kein Ablegen", send("api/file", doc=a["id"], name="x").status_code == 409)
+    ok("Digitale Seite lässt sich nicht zuschneiden", send("api/op", op="adjust", page=a["pages"][0], geo=None).status_code == 409)
+
+    send("api/file", doc=a["id"], name="2026-12-12 Stadtwerke Beispiel Rechnung", folder="01 Dokumente/Steuern")
+    s = wait("verschoben", lambda s: all(d["id"] != a["id"] or d["error"] for d in s["docs"]))
+    new = at("01 Dokumente", "Steuern", "2026-12-12 Stadtwerke Beispiel Rechnung.pdf")
+    ok("Digitales PDF Byte für Byte gleich, aus dem Eingang weg", os.path.exists(new) and sha(new) == bank_sum and not os.path.exists(made["Dokument_4711.pdf"]))
+
+    send("api/file", doc=b["id"], name="2026-11-03 Stadtwerke Beispiel Brief", folder="01 Dokumente/Steuern")
+    wait("neu gespeichert", lambda s: all(d["id"] != b["id"] or d["error"] for d in s["docs"]))
+    new = at("01 Dokumente", "Steuern", "2026-11-03 Stadtwerke Beispiel Brief.pdf")
+    ok("Scan ist jetzt durchsuchbar, Original weggelegt", "Versicherung" in text_of(new) and os.path.exists(at("zum löschen", "scan0001.pdf")) and not os.path.exists(made["scan0001.pdf"]))
+
+    send("api/file", doc=c["id"], name="schief mit Text", folder="00 Eingang")
+    wait("am gleichen Ort", lambda s: all(d["id"] != c["id"] or d["error"] for d in s["docs"]))
+    ok("Gleicher Name am gleichen Ort ersetzt das Original", sorted(os.listdir(at("00 Eingang"))) == ["geheim.pdf", "gesperrt.pdf", "kaputt.pdf", "schief mit Text.pdf"]
+       and os.path.exists(at("zum löschen", "schief mit Text.pdf")) and "Versicherung" in text_of(made["schief mit Text.pdf"]))
+
+    # Digitale Seiten drehen, trennen und einzeln ablegen
+    x, y = e["pages"]
+    send("api/op", op="rotate", pages=[y], degrees=90)
+    s = send("api/op", op="split", doc=e["id"], index=1).json()
+    second = next(d for d in s["docs"] if d["pages"] == [y])
+    ok("Gedreht zählt als geändert", not second["untouched"] and s["pages"][y]["w"] > s["pages"][y]["h"])
+    send("api/file", doc=e["id"], name="Teil 1", folder="00 Eingang")
+    wait("Teil 1", lambda s: len(s["docs"]) == 1)
+    ok("Original bleibt, solange ein Teil offen ist", os.path.exists(made["gesperrt.pdf"]))
+    send("api/file", doc=second["id"], name="Teil 2", folder="00 Eingang")
+    s = wait("Teil 2", lambda s: not s["docs"] or s["docs"][0]["error"])
+    info = subprocess.run(["pdfinfo", at("00 Eingang", "Teil 2.pdf")], capture_output=True, text=True).stdout
+    ok("Digitale Seite gedreht, Text und Vektoren erhalten", "Page rot: 90" in " ".join(info.split()) and "Seite zwei" in text_of(at("00 Eingang", "Teil 2.pdf"))
+       and len(subprocess.run(["pdfimages", "-list", at("00 Eingang", "Teil 2.pdf")], capture_output=True, text=True).stdout.splitlines()) == 2)
+    ok("Erst jetzt ist das Original weg", not os.path.exists(made["gesperrt.pdf"]) and os.path.exists(at("zum löschen", "gesperrt.pdf")))
+
+    # Überspringen, behalten, und eine Datei, die sich unterwegs ändert
+    pg.write_pdf([(f"{plain}-gerade.jpg", (2480, 3480))], at("00 Eingang", "nochmals.pdf"), 300)
+    before = sha(at("00 Eingang", "nochmals.pdf"))
+    send("api/inbox/open", names=["nochmals.pdf"])
+    s = wait("offen", lambda s: s["docs"] and not s["loading"])
+    send("api/inbox/open", names=["nochmals.pdf"], keep=True)
+    s = wait("behalten", lambda s: s["docs"] and not s["loading"])
+    ok("Original behalten", s["docs"][0]["untouched"])
+    send("api/op", op="close", doc=s["docs"][0]["id"])
+    ok("Überspringen ändert nichts", not get_()["docs"] and sha(at("00 Eingang", "nochmals.pdf")) == before)
+    send("api/inbox/open", names=["Teil 1.pdf"])
+    s = wait("offen", lambda s: s["docs"] and not s["loading"])
+    with open(at("00 Eingang", "Teil 1.pdf"), "ab") as f:
+        f.write(b"\n% neu")
+    send("api/file", doc=s["docs"][0]["id"], name="Anders", folder="00 Eingang")
+    s = wait("geändert", lambda s: not s["docs"] or s["docs"][0]["error"])
+    ok("Inzwischen geänderte Datei wird nicht angefasst", "inzwischen geändert" in s["docs"][0]["error"] and os.path.exists(at("00 Eingang", "Teil 1.pdf")))
+    send("api/op", op="discard")
+    ok("Keine Reste", os.listdir(os.path.join(data, "session-eingang")) in ([], ["state.json"]))
 
 
 def two_passes():
@@ -348,6 +455,7 @@ def main():
 
         # Zwei Durchgänge: Der Stapel kommt umgekehrt und kopfüber wieder in den Einzug.
         two_passes()
+        the_inbox()
     finally:
         srv.terminate()
     print("Fehler:", ok.bad)

@@ -1,5 +1,5 @@
 name: Scan
-version: "1.7.0"
+version: "1.8.0"
 slug: scan
 description: Briefe scannen, ordnen, aufteilen, benennen und als durchsuchbares PDF aufs NAS legen
 url: https://github.com/Isiosi/ha-scan
@@ -18,6 +18,8 @@ panel_admin: true
 backup_exclude:
   - "**/session/**"
   - "**/session"
+  - "**/session-eingang/**"
+  - "**/session-eingang"
 options:
   scanner_url: ""
   nas_host: ""
@@ -27,6 +29,7 @@ options:
   nas_password: ""
   default_folder: "00 Eingang"
   learn_from: ""
+  replaced_to: "zum löschen"
   ocr_languages: auto
   straighten: true
   whiten: true
@@ -41,6 +44,7 @@ schema:
   nas_password: password
   default_folder: str?
   learn_from: str?
+  replaced_to: str?
   ocr_languages: match(^(auto|(deu|eng|fra|ita)(\+(deu|eng|fra|ita))*)$)
   straighten: bool?
   whiten: bool?

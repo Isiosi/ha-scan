@@ -10,6 +10,7 @@ Eine App für Home Assistant, die Briefe über einen Netzwerkscanner mit eSCL (A
 - Beidseitig automatisch oder in zwei Durchgängen, dann sortiert die App die Rückseiten ein
 - Mehrere Seiten auswählen und gemeinsam bearbeiten
 - Vorschläge für Absender, Dokumentart und Ordner, gelernt aus den eigenen Dateinamen
+- PDFs aus einem Eingangsordner mit denselben Werkzeugen benennen und ablegen. Digitale PDFs bleiben dabei unverändert
 - Texterkennung mit Tesseract, auf dem Kopf stehende Seiten werden gedreht
 - Ablage per SMB. Es wird nie eine Datei überschrieben, und die Scans werden erst gelöscht, wenn die Kopie auf dem NAS geprüft ist
 
@@ -31,7 +32,8 @@ Einzelheiten stehen in [scan/DOCS.md](scan/DOCS.md).
 | `scan/app/geometry.py` | Neigung und Papierkanten finden, zuschneiden, aufhellen |
 | `scan/app/tidy.py` | Eigener Prozess je Seite für diese Arbeit |
 | `scan/app/suggest.py` | Vorschläge für Name und Ordner |
-| `scan/app/nas.py` | Ordner lesen und PDFs ablegen |
+| `scan/app/pdfs.py` | Vorhandene PDFs prüfen, anzeigen und neu zusammensetzen |
+| `scan/app/nas.py` | Ordner lesen, PDFs holen, verschieben und ablegen |
 | `scan/app/static/` | Oberfläche (HTML, CSS, JavaScript) und die Schrift Archivo unter der SIL Open Font License |
 | `tests/run.py` | Ganzer Ablauf mit simuliertem Scanner und NAS |
 

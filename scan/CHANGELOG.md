@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.8.0
+
+- Neues Abteil «Eingang»: PDFs, die schon im Eingangsordner liegen, benennen, ordnen, trennen und ablegen, mit denselben Werkzeugen wie beim Scannen
+- Digitale PDFs, zum Beispiel von der Bank, bleiben Byte für Byte gleich und werden nur umbenannt und verschoben
+- Scans ohne Text oder mit schiefen Seiten werden ausgerichtet und durchsuchbar gemacht. Das alte Original liegt danach im Ordner aus der neuen Einstellung «Ersetzte Originale»
+- Der Ordner ist vorausgewählt, sobald der Absender bekannt ist, auch bei neuen Scans
+
 ## 1.7.0
 
 - Gescannt wird immer farbig. Die App erkennt für jede Seite selbst, ob sie farbig oder schwarz-weiss ist

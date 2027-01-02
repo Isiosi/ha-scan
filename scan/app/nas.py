@@ -5,9 +5,13 @@ import re
 import unicodedata
 
 import smbclient
+import smbclient.path
+from smbclient._io import SMBFileTransaction, SMBRawIO, set_info
 from smbprotocol.exceptions import (
     LogonFailure, SMBAuthenticationError, SMBException, SMBOSError,
 )
+from smbprotocol.file_info import FileRenameInformation
+from smbprotocol.open import CreateOptions, FilePipePrinterAccessMask
 
 
 class NasError(Exception):
@@ -48,6 +52,22 @@ def split_folder(folder):
 def missing(e):
     """NAS-Geräte melden «gibt es nicht» unterschiedlich."""
     return e.errno == 2 or getattr(e, "ntstatus", 0) in (0xC000000F, 0xC0000034, 0xC000003A)
+
+
+def _rename(source, target, auth):
+    try:
+        smbclient.rename(source, target, **auth)
+    except SMBOSError as e:
+        # smbclient prüft zuerst das Ziel und kennt nur eine der Antworten für «gibt es nicht».
+        if getattr(e, "ntstatus", 0) != 0xC000000F or not smbclient.path.exists(source, **auth):
+            raise
+        with SMBRawIO(source, mode="r", share_access="rwd", desired_access=FilePipePrinterAccessMask.DELETE,
+                      create_options=CreateOptions.FILE_OPEN_REPARSE_POINT, **auth) as f:
+            with SMBFileTransaction(f) as change:
+                info = FileRenameInformation()
+                info["replace_if_exists"] = False
+                info["file_name"] = target.lstrip("\\").split("\\", 2)[2]
+                set_info(change, info)
 
 
 class Nas:
@@ -103,7 +123,7 @@ class Nas:
         except SMBOSError as e:
             if e.errno == 17:
                 raise NameTaken("Diesen Ordner gibt es hier schon.") from e
-            raise self._explain(e, "Der Ordner konnte nicht angelegt werden.") from e
+            raise NasError(self._explain(e, "Der Ordner konnte nicht angelegt werden.")) from e
         return "/".join([*parts, name])
 
     def free(self):
@@ -135,6 +155,62 @@ class Nas:
                 elif name.lower().endswith(".pdf"):
                     found.append((here, unicodedata.normalize("NFC", name)))
         return found
+
+    def files(self, folder):
+        """Die PDFs in einem Ordner, neuste zuerst."""
+        def work(auth):
+            found = []
+            with smbclient.scandir(self._path(*split_folder(folder)), **auth) as it:
+                for e in it:
+                    if e.name.lower().endswith(".pdf") and not e.name.startswith((".", "~")) and not e.is_dir():
+                        st = e.stat()
+                        found.append({"name": e.name, "bytes": st.st_size, "time": st.st_mtime})
+            return sorted(found, key=lambda f: -f["time"])
+        try:
+            return self._run(work)
+        except SMBOSError as e:
+            raise NasError(self._explain(e, "Der Ordner konnte nicht gelesen werden.")) from e
+
+    def fetch(self, folder, name, target):
+        """Kopiert eine Datei vom NAS. Gibt Grösse und Datum zurück, um Änderungen zu bemerken."""
+        source = self._path(*split_folder(folder), name)
+
+        def work(auth):
+            st = smbclient.stat(source, **auth)
+            with smbclient.open_file(source, mode="rb", share_access="r", **auth) as f, open(target, "wb") as out:
+                while chunk := f.read(1 << 20):
+                    out.write(chunk)
+            return {"bytes": st.st_size, "time": st.st_mtime}
+        try:
+            return self._run(work)
+        except SMBOSError as e:
+            raise NasError(self._explain(e, "Die Datei konnte nicht gelesen werden.")) from e
+
+    def unchanged(self, folder, name, known):
+        try:
+            st = self._run(lambda auth: smbclient.stat(self._path(*split_folder(folder), name), **auth))
+        except SMBOSError as e:
+            if missing(e):
+                return False
+            raise NasError(self._explain(e, "Die Datei konnte nicht geprüft werden.")) from e
+        return st.st_size == known["bytes"] and abs(st.st_mtime - known["time"]) < 2
+
+    def move(self, folder, name, to, new):
+        """Verschiebt und benennt um, ohne die Datei selbst anzufassen. Überschreibt nie."""
+        same = "/".join(split_folder(folder)) == "/".join(split_folder(to))
+        if same and name == new:
+            return
+        if not (same and name.casefold() == new.casefold()) and self.exists(to, new):
+            raise NameTaken("In diesem Ordner gibt es schon eine Datei mit diesem Namen.")
+        source, target = self._path(*split_folder(folder), name), self._path(*split_folder(to), new)
+        try:
+            self._run(lambda auth: _rename(source, target, auth))
+        except SMBOSError as e:
+            if e.errno == 17:
+                raise NameTaken("In diesem Ordner gibt es schon eine Datei mit diesem Namen.") from e
+            raise NasError(self._explain(e, "Die Datei konnte nicht verschoben werden.")) from e
+        if not self.exists(to, new):
+            raise NasError("Die Datei ist nicht am neuen Ort angekommen.")
 
     def exists(self, folder, name):
         parts = split_folder(folder)

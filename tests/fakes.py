@@ -76,6 +76,26 @@ def coloured(kind):
     return jpeg(im)
 
 
+def digital_pdf(path, pages):
+    """Ein PDF, wie es eine Bank verschickt: echter Text, keine Bilder."""
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"]
+    for lines in pages:
+        text = "BT /F1 11 Tf 15 TL 60 780 Td " + " ".join(f"({x}) Tj T*" for x in lines) + " ET"
+        n = len(objects) + 1
+        objects += [f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {n + 1} 0 R /Resources << /Font << /F1 3 0 R >> >> >>",
+                    f"<< /Length {len(text.encode('cp1252'))} >>\nstream\n{text}\nendstream"]
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(len(pages)))
+    objects[1] = f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>"
+    out, at = b"%PDF-1.4\n", []
+    for n, body in enumerate(objects, 1):
+        at.append(len(out))
+        out += f"{n} 0 obj\n{body}\nendobj\n".encode("cp1252")
+    start = len(out)
+    out += f"xref\n0 {len(at) + 1}\n0000000000 65535 f \n".encode() + b"".join(b"%010d 00000 n \n" % a for a in at)
+    with open(path, "wb") as f:
+        f.write(out + f"trailer\n<< /Size {len(at) + 1} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n".encode())
+
+
 def table(turn):
     """Querformat mit kleiner Schrift, hochkant im Einzug: turn Grad im Uhrzeigersinn bringen es ins Lot."""
     im = Image.new("RGB", (3508, 2480), (250, 250, 252))
