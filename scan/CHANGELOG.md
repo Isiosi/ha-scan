@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.6.0
+
+- Zwei klare Anzeigen: ob der Scanner an ist und ob Papier im Einzug liegt. Auch bei «Weitere Seiten» und vor den Rückseiten
+- Ist der Scanner aus, sagt das auch der Knopf. Sobald er wieder da ist, geht es ohne Neuladen weiter
+
 ## 1.5.0
 
 - Beim Tippen des Namens bleibt der Brief sichtbar: Über der Tastatur stehen nur noch das Namensfeld und die Vorschläge

@@ -58,7 +58,7 @@ main{flex:1;min-height:0;position:relative}
 
 /* Start: links das Glas, rechts das Bedienfeld */
 .start{height:100%;overflow:auto;display:flex;flex-direction:column}
-.bed{--h:min(29dvh,300px);position:relative;background:var(--glass);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:34px 20px 18px;flex:none;overflow:hidden;border-bottom:1px solid var(--line)}
+.bed{--h:min(27dvh,300px);position:relative;background:var(--glass);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:34px 20px 18px;flex:none;overflow:hidden;border-bottom:1px solid var(--line)}
 .bed::before{content:"";position:absolute;inset:0 0 auto;height:12px;background:linear-gradient(var(--case2),var(--case) 70%);box-shadow:0 2px 5px rgba(0,0,0,.25)}
 .stack{position:relative;height:var(--h);aspect-ratio:210/297}
 .page{position:absolute;inset:0;background:var(--paper);box-shadow:var(--lift);border-radius:2px;overflow:hidden;transition:transform .45s cubic-bezier(.2,.8,.2,1),opacity .3s}
@@ -81,9 +81,13 @@ main{flex:1;min-height:0;position:relative}
 .scanning .beam,.coming .beam{display:block;top:42%}
 .cap{text-align:center;max-width:34ch;min-height:46px;margin:0}.cap strong{display:block;font-size:17px;font-weight:650}.cap span{color:var(--soft);font-size:15px}
 .panel{padding:16px 20px 20px;display:grid;gap:16px;align-content:start;max-width:620px;width:100%;margin:0 auto}
-.machine div{display:flex;gap:10px;align-items:center}
+.machine{display:grid;gap:12px}
+.sensors{display:grid;grid-template-columns:1fr 1fr;gap:8px}.pair .sensors{flex:1 1 100%}
+.sensor{display:flex;gap:10px;align-items:center;padding:9px 12px;border-radius:var(--r);background:var(--card);border:1px solid var(--line);color:var(--soft);line-height:1.25;min-width:0}
+.sensor small{display:block;font-size:13px;color:inherit}.sensor b{display:block;font-weight:650;font-size:15px;color:var(--ink)}
+.sensor.good svg{color:var(--ok)}.sensor.bad{background:var(--badbg);border-color:transparent;color:var(--bad)}.sensor.bad b{color:inherit}.sensor.none svg{color:var(--warn)}
+.off .stack{opacity:.45}
 .machine h1{font-size:22px;font-stretch:108%}
-.machine p{margin:2px 0 0 20px;color:var(--soft);font-size:15px}
 .group{display:grid;gap:8px;border:0;margin:0;padding:0}.group>span{font-weight:600}
 .tiles{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}
 .tiles button{display:grid;justify-items:center;gap:8px;padding:12px 6px 10px;line-height:1.2}

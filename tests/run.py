@@ -260,6 +260,13 @@ def main():
         ok("Zuletzt benutzte Ordner gemerkt", s["recent"] == ["00 Eingang", "01 Dokumente/Versicherung"])
 
         about, info = H.get(U + "api/scanner").json(), H.get(U + "api/system").json()
+        import escl
+        try:
+            escl.Scanner("https://127.0.0.1:9").status()
+            off = False
+        except escl.ScannerOffline:
+            off = True
+        ok("An und aus werden unterschieden", about["online"] is True and off)
         ok("Scanner nennt seinen Namen", (about["name"], about["capacity"]) == ("Muster XP-7100", 30))
         ok("Angaben zu Ablage und Gelerntem", info["nas"]["ok"] and info["learned"]["files"] >= 3)
         ok("Nur die eigenen Dateien der Oberfläche", H.get(U + "static/app.js").ok and H.get(U + "static/archivo-LICENSE.txt").status_code == 404)

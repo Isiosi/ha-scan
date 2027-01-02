@@ -13,7 +13,7 @@ from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 import geometry
 import pages as pg
 import suggest
-from escl import Scanner, ScannerError
+from escl import Scanner, ScannerError, ScannerOffline
 from nas import NameTaken, Nas, NasError, clean_name, split_folder
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -534,7 +534,10 @@ def state():
 def scanner_status():
     if not OPT.get("scanner_url"):
         raise UserError("Die Adresse des Scanners fehlt noch in den Einstellungen der App.")
-    return jsonify({**scanner.status(), **scanner.about()})
+    try:
+        return jsonify({"online": True, **scanner.status(), **scanner.about()})
+    except ScannerOffline:
+        return jsonify(online=False, name=scanner.name, capacity=scanner.capacity)
 
 
 @app.get("/api/system")

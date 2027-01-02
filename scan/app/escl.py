@@ -48,6 +48,10 @@ ADF_MESSAGES = {
 }
 
 
+class ScannerOffline(ScannerError):
+    """Ausgeschaltet oder nicht im Netz. Unterscheiden lässt sich das von hier aus nicht."""
+
+
 # Fassungsvermögen laut Hersteller. Was der Scanner selbst meldet, stimmt nicht
 # immer: Der XP-7100 sagt 100 Blatt, fasst aber nur 30.
 FEEDER_SHEETS = {"XP-7100": 30}
@@ -67,7 +71,7 @@ class Scanner:
         try:
             return self.http.request(method, self.base + path, timeout=timeout, **kw)
         except requests.RequestException as e:
-            raise ScannerError("Der Scanner antwortet nicht. Ist er eingeschaltet?") from e
+            raise ScannerOffline("Der Scanner antwortet nicht. Ist er eingeschaltet?") from e
 
     def status(self, timeout=5):
         r = self._request("GET", "/eSCL/ScannerStatus", timeout=timeout)

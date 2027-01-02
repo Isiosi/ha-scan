@@ -6,6 +6,7 @@ const ICON={
  move:'<path d="M4 7h9M4 12h6M4 17h9M15 9l4 3-4 3M19 12h-6"/>',plus:'<path d="M6 3h8l4 4v14H6ZM12 10v6M9 13h6"/>',
  left:'<path d="m14 6-6 6 6 6"/>',right:'<path d="m10 6 6 6-6 6"/>',
  rotl:'<path d="M4 4v5h5M4.500 9A8 8 0 1 1 4 13"/>',rotr:'<path d="M20 4v5h-5M19.500 9A8 8 0 1 0 20 13"/>',
+ power:'<path d="M12 3v8M6.500 6.500a8 8 0 1 0 11 0"/>',sheet:'<path d="M7 11V3h10v8M4 11h16v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2ZM8 15.500h8"/>',
  plus:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM12 10.500v5M9.500 13h5"/>',down:'<path d="m9 6 6 6-6 6"/>',zoom:'<path d="M10.500 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13ZM15.500 15.500 21 21M8 10.500h5M10.500 8v5"/>',
  file:'<path d="M6 3h8l4 4v14H6ZM14 3v4h4"/>',trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>'};
 const icon=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
@@ -42,14 +43,17 @@ async function refresh(){
   catch(e){lost=true;note("Keine Verbindung zur Scan-App. Ich versuche es weiter.")}
   timer=setTimeout(refresh,busy()?1000:4000);
 }
+let misses=0,polling;
+const pollSoon=()=>{clearTimeout(polling);polling=setTimeout(pollScanner,50)};
 async function pollScanner(){
   if(S&&!S.scan.running&&!document.hidden){
-    try{const s=await call("api/scanner"),empty=s.adf==="ScannerAdfEmpty";
-      status={ok:true,name:s.name,capacity:s.capacity,paper:!empty,busy:s.state!=="Idle",text:s.state!=="Idle"?"Beschäftigt":empty?"Bereit, der Einzug ist leer":"Bereit, Papier liegt im Einzug"}}
-    catch(e){status={ok:false,name:status?.name,text:e.message}}
+    let s;try{s=await call("api/scanner")}catch(e){s={error:e.message}}
+    // Eine einzelne verpasste Antwort heisst noch nicht, dass er aus ist.
+    if(s.online){misses=0;if(s.name)keep("scanner",s.name);status={ok:true,name:s.name,capacity:s.capacity,paper:!/Empty|Jam|Mispick|Unknown/.test(s.adf),jam:/Jam|Mispick|HatchOpen/.test(s.adf),busy:s.state!=="Idle"}}
+    else if(!status?.ok||++misses>1)status={ok:false,name:s.name||status?.name||mem("scanner",""),capacity:s.capacity||status?.capacity,text:s.error};
     paintStatus();
   }
-  setTimeout(pollScanner,S?.docs.length?15000:3000);
+  clearTimeout(polling);polling=setTimeout(pollScanner,$(".sensors")?2500:15000);
 }
 async function readSystem(){if(!document.hidden)try{sys=await call("api/system");if(onStart()){drawn="";draw()}}catch{}setTimeout(readSystem,300000)}
 
@@ -109,22 +113,32 @@ function choices(redraw){
   return[tiles("Papier",[["duplex","Beidseitig","duplex"],["simplex","Einseitig","simplex"],["platen","Flachbett","platen"]],pref.mode,v=>{pref.mode=v;keep("mode",v);if(v!=="duplex")pref.twice=false;redraw()}),
     tiles("Farbe",[[true,"Farbe","color"],[false,"Graustufen","gray"]],pref.color,v=>{pref.color=v;keep("color",v?"1":"0");redraw()}),d];
 }
+const goButton=f=>{const b=el("button",{class:"main scan-go",textContent:scanLabel(),onclick:f});b.dataset.label=scanLabel();return b};
 const scanLabel=()=>twoPass()?"Vorderseiten scannen":"Scannen";
 function caption(){
   if(S.scan.running)return S.scan.cancelling?["Scan wird abgebrochen …","Der Scanner führt das aktuelle Blatt noch aus."]:["Scannt …","Gleich kommt die erste Seite."];
   if(!status)return["Scanner wird gesucht …",""];
-  if(!status.ok)return["Scanner nicht erreichbar",status.text];
+  if(!status.ok)return status.text?["Scanner nicht erreichbar",status.text]:["Scanner einschalten","Er ist aus oder nicht im WLAN."];
   if(pref.mode==="platen")return["Seite aufs Glas legen","Mit der Schrift nach unten, dann den Deckel schliessen."];
   if(!status.paper)return["Papier in den Einzug legen",`Schrift nach oben${status.capacity?`, höchstens ${status.capacity} Blatt`:""}.`];
   return["Papier liegt bereit",pref.mode==="duplex"?"Jedes Blatt wird beidseitig gelesen.":"Nur die obere Seite wird gelesen."];
 }
+/* Zwei Anzeigen: Ist der Scanner an, liegt Papier im Einzug? */
+function sensors(){
+  const s=status,run=S.scan.running,one=(i,name,text,tone)=>el("div",{class:"sensor "+tone,html:icon(i)},el("span",{},el("small",{textContent:name}),el("b",{textContent:text})));
+  return[one("power","Scanner",!s?"Wird gesucht …":!s.ok?"Aus":run?"Scannt":s.busy?"Beschäftigt":"An",!s?"":s.ok?"good":"bad"),
+    one("sheet","Papiereinzug",!s||!s.ok?"Unbekannt":run?"In Arbeit":s.jam?"Papierstau":s.paper?"Papier liegt drin":"Leer",!s?.ok?"":s.jam?"bad":s.paper||run?"good":"none")];
+}
 function paintStatus(){
+  const key=JSON.stringify([status,S.scan.running]);
+  document.querySelectorAll(".sensors").forEach(b=>{if(b.dataset.k!==key){b.dataset.k=key;b.replaceChildren(...sensors())}});
+  document.querySelectorAll(".scan-go").forEach(b=>{const off=!!status&&!status.ok;b.disabled=off;b.textContent=off?"Scanner ist aus":b.dataset.label});
   const dot=c=>{c.className="dot "+(!status?"":status.ok?"ok":"bad")};
   dot($("#device .dot"));$("#device span:last-child").replaceChildren(el("b",{textContent:status?.name||"Scanner"}),status?(status.ok?S.scan.running?" scannt":status.busy?" ist beschäftigt":" ist bereit":" antwortet nicht"):" wird gesucht");
   const m=$(".machine"),bed=$(".bed");if(!bed)return;
-  if(m){$("h1",m).textContent=status?.name||"Scanner";dot($(".dot",m));$("p",m).textContent=status?.capacity?`Einzug für ${status.capacity} Blatt und Flachbett`:"Einzug und Flachbett"}
+  if(m){$("h1",m).textContent=status?.name||"Scanner"}
   const ready=status?.ok&&(pref.mode==="platen"||status.paper),run=S.scan.running;
-  bed.className=["bed",pref.mode,pref.color?"":"gray",run?"scanning":ready?"ready":"nopaper"].join(" ");
+  bed.className=["bed",pref.mode,pref.color?"":"gray",run?"scanning":ready?"ready":"nopaper",status&&!status.ok?"off":""].join(" ");
   const[a,b]=caption();$(".cap strong").textContent=a;$(".cap span").textContent=b;
 }
 const size=b=>b>=1e12?(b/1e12).toFixed(1).replace(".",",")+" TB":b>=1e9?Math.round(b/1e9)+" GB":b>=1e6?(b/1e6).toFixed(1).replace(".",",")+" MB":Math.max(1,Math.round(b/1e3))+" KB";
@@ -136,7 +150,7 @@ function cancelButton(){return el("button",{textContent:"Abbrechen",disabled:S.s
 function drawStart(){
   const run=S.scan.running,sig="start"+JSON.stringify([S.history,S.filed.length,pref,S.configured,sys,run,S.scan.cancelling,WIDE.matches]);if(sig===drawn)return;drawn=sig;
   const redraw=()=>{drawn="";draw()},keepTop=[$(".start")?.scrollTop||0,$(".panel")?.scrollTop||0];
-  const go=el("button",{class:"main",textContent:scanLabel(),onclick:startScan});
+  const go=goButton(startScan);
   let bed=$(".bed");// Bleibt stehen, damit das Blatt beim Umschalten weich wechselt.
   if(!bed)bed=el("section",{class:"bed","aria-live":"polite"},el("div",{class:"stack"},el("div",{class:"rule",html:'<i class="a5">A5</i><i class="a4">A4</i>'}),el("div",{class:"rule v"}),el("div",{class:"page back",html:LETTER}),el("div",{class:"page",html:LETTER},el("div",{class:"beam"}))),el("p",{class:"cap"},el("strong"),el("span")));
   const facts=[];
@@ -146,7 +160,7 @@ function drawStart(){
     facts.push(["Qualität",`${sys.dpi} dpi, mit durchsuchbarem Text`]);
     if(sys.address)facts.push(["Scanner",sys.address]);
   }
-  const panel=el("section",{class:"panel"},el("div",{class:"machine"},el("div",{},el("span",{class:"dot"}),el("h1")),el("p")),...(run?[]:choices(redraw)),
+  const panel=el("section",{class:"panel"},el("div",{class:"machine"},el("h1"),el("div",{class:"sensors",role:"status"})),...(run?[]:choices(redraw)),
     WIDE.matches?run?el("div",{class:"state",role:"status"},el("span",{class:"spin"}),el("span",{class:"grow",textContent:S.scan.cancelling?"Wird abgebrochen …":"Scannt …"}),cancelButton()):go:null,
     S.configured.nas?null:el("p",{class:"tip",textContent:"Zum Ablegen fehlen noch Angaben zum NAS. Trag sie in Home Assistant in der Konfiguration dieser App ein."}),
     S.history.length?el("section",{class:"filed"},el("h2",{textContent:"Zuletzt abgelegt"}),el("ul",{},...S.history.slice(0,WIDE.matches?6:4).map((f,i)=>el("li",{class:i<S.filed.length?"new":"",html:icon(i<S.filed.length?"check":"file")},el("span",{},f.name.replace(/\.pdf$/,""),el("small",{textContent:esc(f.folder)}),el("small",{textContent:[f.time&&when(f.time),plural(f.pages,"Seite","Seiten"),f.bytes&&size(f.bytes)].filter(Boolean).join(", ")})))))):null,
@@ -171,7 +185,7 @@ function drawSort(){
   if(sig===drawn)return;drawn=sig;
   const docs=el("div",{class:"docs"+(sel.size?" picking":"")});
   const pair=S.pair,wait=pair?.phase==="wait"&&!S.scan.running;
-  if(wait&&!sel.size)docs.append(el("section",{class:"pair"},el("div",{},el("strong",{textContent:"Jetzt die Rückseiten"}),`Nimm den ganzen Stapel (${plural(pair.fronts,"Blatt","Blätter")}) und leg ihn mit den Rückseiten nach oben wieder ein. Lass die Blätter in der Reihenfolge, wie sie herausgekommen sind.`)));
+  if(wait&&!sel.size)docs.append(el("section",{class:"pair"},el("div",{},el("strong",{textContent:"Jetzt die Rückseiten"}),`Nimm den ganzen Stapel (${plural(pair.fronts,"Blatt","Blätter")}) und leg ihn mit den Rückseiten nach oben wieder ein. Lass die Blätter in der Reihenfolge, wie sie herausgekommen sind.`),el("div",{class:"sensors",role:"status"})));
   else if(pair?.phase==="done"&&pair.flip&&!sel.size)docs.append(el("section",{class:"pair"},el("div",{},el("strong",{textContent:"Rückseiten sind einsortiert"}),"Passen Vorder- und Rückseiten nicht zusammen?"),el("button",{textContent:"Umkehren",onclick:()=>act({op:"pair_flip"})}),el("button",{class:"quiet",textContent:"Passt",onclick:()=>act({op:"pair_end"})})));
   const cuts=S.scan.running||sel.size?0:S.docs.flatMap(d=>d.pages).filter(p=>S.pages[p].cut).length;
   if(cuts)docs.append(el("section",{class:"pair warn"},el("div",{},el("strong",{textContent:cuts===1?"Auf einer Seite ist unten Text angeschnitten":`Auf ${cuts} Seiten ist unten Text angeschnitten`}),"Beidseitig liest der Scanner unten nicht ganz bis zum Rand. Vollständig geht es in zwei Durchgängen, zu finden unter «Weitere Optionen».")));
@@ -198,7 +212,7 @@ function drawSort(){
   // Nur die Briefe neu zeichnen. Die grosse Ansicht behält so Zoom und Ausschnitt.
   if($(".split")){const sc=scroller(),top=sc.scrollTop;sc.replaceChildren(docs);sc.scrollTop=top}
   else $("#view").replaceChildren(el("div",{class:"split"},el("div",{class:"scroll"},docs),el("aside",{class:"look","aria-label":"Seite gross"},el("header"),el("div",{class:"pane"}))));
-  paintLook();
+  paintLook();if($(".docs .sensors:empty")){paintStatus();pollSoon()}
   const bar=$("#bar"),blanks=S.docs.filter(d=>!d.filing).flatMap(d=>d.pages.filter(p=>S.pages[p].blank));
   bar.className=sel.size?"tools":"";
   if(sel.size){
@@ -231,8 +245,8 @@ function more(){
   const body=el("div",{class:"setup"}),fill=()=>{
     const kill=el("button",{class:"danger",textContent:"Ganzen Stapel verwerfen"});
     kill.onclick=()=>{if(!sure){sure=true;kill.textContent="Wirklich alle Seiten löschen?";return}d.close();act({op:"discard"})};
-    body.replaceChildren(...choices(fill),el("button",{class:"main",textContent:scanLabel(),onclick:()=>{d.close();mode="sort";startScan()}}),kill)};
-  fill();d.append(body);document.body.append(d);d.onclose=()=>d.remove();d.showModal();
+    body.replaceChildren(el("div",{class:"sensors",role:"status"}),...choices(fill),goButton(()=>{d.close();mode="sort";startScan()}),kill);if(d.open)paintStatus()};
+  fill();d.append(body);document.body.append(d);d.onclose=()=>d.remove();d.showModal();paintStatus();pollSoon();
 }
 
 /* Gedrückt halten wählt aus. Wer dabei weiterzieht, verschiebt. Die Maus zieht sofort. */
